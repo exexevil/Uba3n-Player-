@@ -1,0 +1,315 @@
+package com.example.ui.components
+
+import android.os.Build
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.automirrored.outlined.QueueMusic
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.MusicNote
+import androidx.compose.material.icons.outlined.PlayCircle
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.ripple
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.domain.model.NavBarConfig
+import com.example.domain.model.NavBarStyle
+import com.example.domain.model.NavIndicatorStyle
+import com.example.ui.theme.LocalGlassTokens
+
+enum class LuminaTab(
+    val routeKey: String,
+    val label: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector
+) {
+    LIBRARY("library", "Library", Icons.Filled.Home, Icons.Outlined.Home),
+    VIDEOS("videos", "Videos", Icons.Filled.PlayCircle, Icons.Outlined.PlayCircle),
+    AUDIO("audio", "Audio", Icons.Filled.MusicNote, Icons.Outlined.MusicNote),
+    PLAYLISTS("playlists", "Playlists", Icons.AutoMirrored.Filled.QueueMusic, Icons.AutoMirrored.Outlined.QueueMusic),
+    SETTINGS("settings", "Settings", Icons.Filled.Settings, Icons.Outlined.Settings)
+}
+
+@Composable
+fun FloatingGlassNavBar(
+    selectedTab: LuminaTab,
+    onSelectTab: (LuminaTab) -> Unit,
+    navConfig: NavBarConfig,
+    ambientPrimary: Color,
+    ambientSecondary: Color,
+    modifier: Modifier = Modifier
+) {
+    val tokens = LocalGlassTokens.current
+    val horizontalPad = when (navConfig.style) {
+        NavBarStyle.FLOATING_PILL -> 14.dp
+        NavBarStyle.DOCKED_GLASS -> 0.dp
+        NavBarStyle.COMPACT_CAPSULE -> 28.dp
+    }
+    val bottomPad = if (navConfig.style == NavBarStyle.DOCKED_GLASS) 0.dp else 10.dp
+    val corner = if (navConfig.style == NavBarStyle.DOCKED_GLASS) 20.dp else navConfig.cornerRadiusDp.dp
+    val shape = if (navConfig.style == NavBarStyle.DOCKED_GLASS) {
+        RoundedCornerShape(topStart = corner, topEnd = corner)
+    } else {
+        RoundedCornerShape(corner)
+    }
+
+    val baseBg = Color(navConfig.backgroundArgb)
+    val fillAlpha = (1f - navConfig.glassTransparency * 1.15f).coerceIn(0.45f, 0.90f)
+    val surfaceColor = if (tokens.isLight) {
+        Color.White.copy(alpha = (0.72f + navConfig.glassTransparency * 0.4f).coerceIn(0.55f, 0.94f))
+    } else {
+        baseBg.copy(alpha = fillAlpha)
+    }
+
+    val borderBrush = if (navConfig.ambientInfluence) {
+        Brush.horizontalGradient(
+            listOf(
+                ambientPrimary.copy(alpha = 0.45f),
+                tokens.borderGlass,
+                ambientSecondary.copy(alpha = 0.45f)
+            )
+        )
+    } else {
+        Brush.horizontalGradient(listOf(tokens.borderGlass, tokens.borderGlass))
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .windowInsetsPadding(WindowInsets.navigationBars)
+            .padding(horizontal = horizontalPad, vertical = bottomPad),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .widthIn(max = 560.dp)
+                .fillMaxWidth()
+                .shadow(16.dp, shape, clip = false)
+                .clip(shape)
+        ) {
+            // Subtle frosted ambient sheen behind the bar
+            val blurMod = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && navConfig.blurIntensity > 4f) {
+                Modifier.blur((navConfig.blurIntensity * 0.4f).coerceIn(0f, 18f).dp)
+            } else {
+                Modifier
+            }
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .then(blurMod)
+                    .background(surfaceColor)
+                    .then(
+                        if (navConfig.ambientInfluence) {
+                            Modifier.background(
+                                Brush.horizontalGradient(
+                                    listOf(
+                                        ambientPrimary.copy(alpha = 0.14f),
+                                        Color.Transparent,
+                                        ambientSecondary.copy(alpha = 0.14f)
+                                    )
+                                )
+                            )
+                        } else Modifier
+                    )
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, borderBrush, shape)
+                    .padding(horizontal = 8.dp, vertical = if (navConfig.style == NavBarStyle.COMPACT_CAPSULE) 6.dp else 8.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                LuminaTab.entries.forEach { tab ->
+                    val isSelected = tab == selectedTab
+                    NavBarTabItem(
+                        tab = tab,
+                        selected = isSelected,
+                        navConfig = navConfig,
+                        accentColor = if (navConfig.ambientInfluence) ambientPrimary else tokens.primaryAccent,
+                        onClick = { onSelectTab(tab) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NavBarTabItem(
+    tab: LuminaTab,
+    selected: Boolean,
+    navConfig: NavBarConfig,
+    accentColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val tokens = LocalGlassTokens.current
+    val tint by animateColorAsState(
+        targetValue = if (selected) accentColor else tokens.textSecondary,
+        label = "navTint"
+    )
+    val iconSize by animateDpAsState(
+        targetValue = (navConfig.iconSizeDp + if (selected) 2f else 0f).dp,
+        animationSpec = spring(stiffness = 500f),
+        label = "navIconSize"
+    )
+    val interactionSource = remember { MutableInteractionSource() }
+    val showLabel = navConfig.style != NavBarStyle.COMPACT_CAPSULE
+
+    val pillBg = when {
+        !selected -> Color.Transparent
+        navConfig.indicatorStyle == NavIndicatorStyle.GLOW_PILL -> accentColor.copy(alpha = 0.22f)
+        navConfig.indicatorStyle == NavIndicatorStyle.GLASS_CAPSULE -> Color.White.copy(alpha = 0.14f)
+        else -> Color.Transparent
+    }
+    val pillBorder = if (selected && navConfig.indicatorStyle == NavIndicatorStyle.BORDER_RING) {
+        accentColor.copy(alpha = 0.75f)
+    } else {
+        Color.Transparent
+    }
+
+    Column(
+        modifier = modifier
+            .testTag("nav_tab_${tab.routeKey}")
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(
+                interactionSource = interactionSource,
+                indication = ripple(bounded = true, color = accentColor),
+                onClick = onClick
+            )
+            .padding(vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(100.dp))
+                .background(pillBg)
+                .border(1.dp, pillBorder, RoundedCornerShape(100.dp))
+                .padding(horizontal = 14.dp, vertical = 5.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                contentDescription = tab.label,
+                tint = tint,
+                modifier = Modifier.size(iconSize)
+            )
+        }
+
+        if (showLabel) {
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = tab.label,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFamily = MaterialTheme.typography.labelLarge.fontFamily,
+                    fontSize = 11.sp
+                ),
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                color = tint,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        AnimatedVisibility(
+            visible = selected && navConfig.indicatorStyle == NavIndicatorStyle.DOT_UNDER,
+            enter = fadeIn(),
+            exit = fadeOut()
+        ) {
+            Box(
+                modifier = Modifier
+                    .padding(top = 2.dp)
+                    .size(5.dp)
+                    .clip(CircleShape)
+                    .background(accentColor)
+            )
+        }
+    }
+}
+
+@Composable
+fun GlassNavigationRail(
+    selectedTab: LuminaTab,
+    onSelectTab: (LuminaTab) -> Unit,
+    accentColor: Color,
+    modifier: Modifier = Modifier
+) {
+    val tokens = LocalGlassTokens.current
+    NavigationRail(
+        modifier = modifier
+            .padding(vertical = 12.dp, horizontal = 8.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .border(1.dp, tokens.borderGlass, RoundedCornerShape(24.dp)),
+        containerColor = tokens.surfaceGlassStrong
+    ) {
+        Spacer(modifier = Modifier.height(12.dp))
+        LuminaTab.entries.forEach { tab ->
+            val selected = tab == selectedTab
+            NavigationRailItem(
+                selected = selected,
+                onClick = { onSelectTab(tab) },
+                icon = {
+                    Icon(
+                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                        contentDescription = tab.label
+                    )
+                },
+                label = { Text(tab.label, maxLines = 1) },
+                modifier = Modifier.testTag("nav_rail_${tab.routeKey}")
+            )
+        }
+    }
+}

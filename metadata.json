@@ -1,0 +1,6 @@
+{
+  "name": "Lumina",
+  "description": "Premium glassmorphism local video and audio media player with dynamic ambient lighting, Media3 background playback, subtitle management, and theme customization.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

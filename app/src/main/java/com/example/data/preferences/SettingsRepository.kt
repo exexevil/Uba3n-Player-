@@ -1,0 +1,130 @@
+package com.example.data.preferences
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.example.domain.model.AmbientLightingConfig
+import com.example.domain.model.AudioModePreferences
+import com.example.domain.model.GlassThemeConfig
+import com.example.domain.model.GlassThemePreset
+import com.example.domain.model.LibraryPreferences
+import com.example.domain.model.LuminaSettingsSnapshot
+import com.example.domain.model.MiniPlayerConfig
+import com.example.domain.model.NavBarConfig
+import com.example.domain.model.PlayerPreferences
+import com.example.domain.model.SubtitleStyleConfig
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+
+private val Context.luminaDataStore: DataStore<Preferences> by preferencesDataStore(name = "lumina_settings")
+
+class SettingsRepository(private val context: Context) {
+    private val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
+
+    private object Keys {
+        val THEME = stringPreferencesKey("theme_json")
+        val AMBIENT = stringPreferencesKey("ambient_json")
+        val MINI_PLAYER = stringPreferencesKey("mini_player_json")
+        val NAV_BAR = stringPreferencesKey("nav_bar_json")
+        val SUBTITLE_STYLE = stringPreferencesKey("subtitle_style_json")
+        val PLAYER_PREFS = stringPreferencesKey("player_prefs_json")
+        val AUDIO_MODE_PREFS = stringPreferencesKey("audio_mode_prefs_json")
+        val LIBRARY_PREFS = stringPreferencesKey("library_prefs_json")
+        val OPENSUBTITLES_KEY = stringPreferencesKey("opensubtitles_api_key")
+        val DRIVE_EMAIL = stringPreferencesKey("drive_account_email")
+    }
+
+    val settingsFlow: Flow<LuminaSettingsSnapshot> = context.luminaDataStore.data.map { prefs ->
+        LuminaSettingsSnapshot(
+            theme = decodeOrDefault(prefs[Keys.THEME], GlassThemeConfig()),
+            ambient = decodeOrDefault(prefs[Keys.AMBIENT], AmbientLightingConfig()),
+            miniPlayer = decodeOrDefault(prefs[Keys.MINI_PLAYER], MiniPlayerConfig()),
+            navBar = decodeOrDefault(prefs[Keys.NAV_BAR], NavBarConfig()),
+            subtitleStyle = decodeOrDefault(prefs[Keys.SUBTITLE_STYLE], SubtitleStyleConfig()),
+            playerPrefs = decodeOrDefault(prefs[Keys.PLAYER_PREFS], PlayerPreferences()),
+            audioModePrefs = decodeOrDefault(prefs[Keys.AUDIO_MODE_PREFS], AudioModePreferences()),
+            libraryPrefs = decodeOrDefault(prefs[Keys.LIBRARY_PREFS], LibraryPreferences()),
+            openSubtitlesApiKey = prefs[Keys.OPENSUBTITLES_KEY].orEmpty(),
+            driveAccountEmail = prefs[Keys.DRIVE_EMAIL].orEmpty()
+        )
+    }
+
+    suspend fun getSnapshot(): LuminaSettingsSnapshot = settingsFlow.first()
+
+    suspend fun updateTheme(config: GlassThemeConfig) {
+        context.luminaDataStore.edit { it[Keys.THEME] = json.encodeToString(config) }
+    }
+
+    suspend fun resetTheme() {
+        updateTheme(GlassThemeConfig.fromPreset(GlassThemePreset.MIDNIGHT_GLASS))
+    }
+
+    suspend fun updateAmbient(config: AmbientLightingConfig) {
+        context.luminaDataStore.edit { it[Keys.AMBIENT] = json.encodeToString(config) }
+    }
+
+    suspend fun updateMiniPlayer(config: MiniPlayerConfig) {
+        context.luminaDataStore.edit { it[Keys.MINI_PLAYER] = json.encodeToString(config) }
+    }
+
+    suspend fun updateNavBar(config: NavBarConfig) {
+        context.luminaDataStore.edit { it[Keys.NAV_BAR] = json.encodeToString(config) }
+    }
+
+    suspend fun updateSubtitleStyle(config: SubtitleStyleConfig) {
+        context.luminaDataStore.edit { it[Keys.SUBTITLE_STYLE] = json.encodeToString(config) }
+    }
+
+    suspend fun updatePlayerPrefs(config: PlayerPreferences) {
+        context.luminaDataStore.edit { it[Keys.PLAYER_PREFS] = json.encodeToString(config) }
+    }
+
+    suspend fun updateAudioModePrefs(config: AudioModePreferences) {
+        context.luminaDataStore.edit { it[Keys.AUDIO_MODE_PREFS] = json.encodeToString(config) }
+    }
+
+    suspend fun updateLibraryPrefs(config: LibraryPreferences) {
+        context.luminaDataStore.edit { it[Keys.LIBRARY_PREFS] = json.encodeToString(config) }
+    }
+
+    suspend fun updateOpenSubtitlesApiKey(apiKey: String) {
+        context.luminaDataStore.edit { it[Keys.OPENSUBTITLES_KEY] = apiKey.trim() }
+    }
+
+    suspend fun updateDriveAccountEmail(email: String) {
+        context.luminaDataStore.edit { it[Keys.DRIVE_EMAIL] = email.trim() }
+    }
+
+    suspend fun restoreAll(snapshot: LuminaSettingsSnapshot) {
+        context.luminaDataStore.edit { prefs ->
+            prefs[Keys.THEME] = json.encodeToString(snapshot.theme)
+            prefs[Keys.AMBIENT] = json.encodeToString(snapshot.ambient)
+            prefs[Keys.MINI_PLAYER] = json.encodeToString(snapshot.miniPlayer)
+            prefs[Keys.NAV_BAR] = json.encodeToString(snapshot.navBar)
+            prefs[Keys.SUBTITLE_STYLE] = json.encodeToString(snapshot.subtitleStyle)
+            prefs[Keys.PLAYER_PREFS] = json.encodeToString(snapshot.playerPrefs)
+            prefs[Keys.AUDIO_MODE_PREFS] = json.encodeToString(snapshot.audioModePrefs)
+            prefs[Keys.LIBRARY_PREFS] = json.encodeToString(snapshot.libraryPrefs)
+            if (snapshot.openSubtitlesApiKey.isNotBlank()) {
+                prefs[Keys.OPENSUBTITLES_KEY] = snapshot.openSubtitlesApiKey
+            }
+            if (snapshot.driveAccountEmail.isNotBlank()) {
+                prefs[Keys.DRIVE_EMAIL] = snapshot.driveAccountEmail
+            }
+        }
+    }
+
+    private inline fun <reified T> decodeOrDefault(raw: String?, default: T): T {
+        if (raw.isNullOrBlank()) return default
+        return runCatching { json.decodeFromString<T>(raw) }.getOrDefault(default)
+    }
+}
