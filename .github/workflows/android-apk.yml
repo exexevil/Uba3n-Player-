@@ -48,12 +48,26 @@ jobs:
           java-version: "21"
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
+        with:
+          accept-android-sdk-licenses: true
+          packages: "platform-tools platforms;android-36.1 platforms;android-36 build-tools;36.0.0"
 
-      - name: Accept Android SDK Licenses & Pre-install SDK Components
+      - name: Verify Android SDK Setup
         run: |
-          yes | sdkmanager --licenses > /dev/null 2>&1 || true
-          sdkmanager "platform-tools" "platforms;android-36.1" "platforms;android-36" "build-tools;36.0.0" || true
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          export ANDROID_HOME="$SDK_DIR"
+          export ANDROID_SDK_ROOT="$SDK_DIR"
+          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "Android SDK directory: $SDK_DIR"
+          command -v sdkmanager
+          test -d "$SDK_DIR/cmdline-tools"
+          test -d "$SDK_DIR/platform-tools"
+          test -d "$SDK_DIR/platforms/android-36.1"
+          test -d "$SDK_DIR/platforms/android-36"
+          test -d "$SDK_DIR/build-tools/36.0.0"
+          sdkmanager --sdk_root="$SDK_DIR" --list_installed
 
       - name: Set up Gradle & Dependency Caching
         uses: gradle/actions/setup-gradle@v4
@@ -168,12 +182,26 @@ jobs:
           java-version: "21"
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
+        with:
+          accept-android-sdk-licenses: true
+          packages: "platform-tools platforms;android-36.1 platforms;android-36 build-tools;36.0.0"
 
-      - name: Accept Android SDK Licenses & Pre-install SDK Components
+      - name: Verify Android SDK Setup
         run: |
-          yes | sdkmanager --licenses > /dev/null 2>&1 || true
-          sdkmanager "platform-tools" "platforms;android-36.1" "platforms;android-36" "build-tools;36.0.0" || true
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          export ANDROID_HOME="$SDK_DIR"
+          export ANDROID_SDK_ROOT="$SDK_DIR"
+          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "Android SDK directory: $SDK_DIR"
+          command -v sdkmanager
+          test -d "$SDK_DIR/cmdline-tools"
+          test -d "$SDK_DIR/platform-tools"
+          test -d "$SDK_DIR/platforms/android-36.1"
+          test -d "$SDK_DIR/platforms/android-36"
+          test -d "$SDK_DIR/build-tools/36.0.0"
+          sdkmanager --sdk_root="$SDK_DIR" --list_installed
 
       - name: Set up Gradle & Dependency Caching
         uses: gradle/actions/setup-gradle@v4
