@@ -4,9 +4,10 @@ import android.os.Build
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -51,9 +52,14 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.domain.model.GestureAction
+import com.example.domain.model.GestureId
+import com.example.domain.model.GesturePreferencesConfig
 import com.example.domain.model.MediaItemModel
 import com.example.domain.model.PlaybackActionBarConfig
 import com.example.domain.model.PlaybackActionId
@@ -65,12 +71,30 @@ fun GlassPlaybackActionBar(
     config: PlaybackActionBarConfig,
     ambientPrimary: Color,
     onAction: (PlaybackActionId) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    gesturesConfig: GesturePreferencesConfig = GesturePreferencesConfig(),
+    onLongPressCustomize: (() -> Unit)? = null
 ) {
     val visibleActions = remember(config.actionOrder, config.disabledActions) {
         config.resolvedVisibleActions()
     }
     if (visibleActions.isEmpty()) return
+
+    val haptics = LocalHapticFeedback.current
+    val longPressRule = gesturesConfig.ruleFor(GestureId.ACTION_BAR_LONG_PRESS_CUSTOMIZE)
+    val longPressHandler: (() -> Unit)? = if (
+        gesturesConfig.masterEnabled &&
+        longPressRule.enabled &&
+        longPressRule.action != GestureAction.NONE &&
+        onLongPressCustomize != null
+    ) {
+        {
+            if (longPressRule.hapticFeedback) {
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            }
+            onLongPressCustomize()
+        }
+    } else null
 
     val spacing = config.itemSpacingDp.coerceIn(4f, 18f).dp
     Row(
@@ -89,7 +113,8 @@ fun GlassPlaybackActionBar(
                 config = config,
                 ambientPrimary = ambientPrimary,
                 testTag = "player_action_${actionId.name.lowercase()}",
-                onClick = { onAction(actionId) }
+                onClick = { onAction(actionId) },
+                onLongClick = longPressHandler
             )
         }
     }
@@ -141,6 +166,7 @@ private fun resolveActionPresentation(
     )
 }
 
+@kotlin.OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun GlassActionBarPill(
     label: String,
@@ -149,7 +175,8 @@ private fun GlassActionBarPill(
     config: PlaybackActionBarConfig,
     ambientPrimary: Color,
     testTag: String,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null
 ) {
     val tokens = LocalGlassTokens.current
     val interactionSource = remember { MutableInteractionSource() }
@@ -215,10 +242,11 @@ private fun GlassActionBarPill(
                 clip = false
             )
             .clip(shape)
-            .clickable(
+            .combinedClickable(
                 interactionSource = interactionSource,
                 indication = ripple(color = ambientPrimary),
-                onClick = onClick
+                onClick = onClick,
+                onLongClick = onLongClick
             )
     ) {
         Box(

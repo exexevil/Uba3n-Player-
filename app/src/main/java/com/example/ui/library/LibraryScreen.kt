@@ -344,7 +344,9 @@ fun LibraryScreen(
                                 )
                             },
                             onShowInfo = { viewModel.openInfoDialog(item) },
-                            onHide = { viewModel.hideMedia(item) }
+                            onHide = { viewModel.hideMedia(item) },
+                            gesturesConfig = settings.gestures,
+                            onGestureFeedback = { msg -> viewModel.showMessage(msg) }
                         )
                     }
                 }

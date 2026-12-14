@@ -217,6 +217,29 @@ enum class MiniPlayerAnimationStyle(val displayName: String) {
 }
 
 @Serializable
+enum class MiniPlayerSizePreset(val displayName: String, val widthDp: Float, val heightDp: Float) {
+    COMPACT("Compact", 184f, 108f),
+    SMALL("Small", 220f, 128f),
+    MEDIUM("Medium", 264f, 152f),
+    LARGE("Large", 312f, 180f),
+    EXTRA_LARGE("Extra Large", 356f, 206f),
+    CUSTOM("Custom", 264f, 152f)
+}
+
+@Serializable
+enum class MiniPlayerAlignment(val displayName: String) {
+    FREE("Free"),
+    TOP_LEFT("Top Left"),
+    TOP_CENTER("Top Center"),
+    TOP_RIGHT("Top Right"),
+    LEFT("Left"),
+    RIGHT("Right"),
+    BOTTOM_LEFT("Bottom Left"),
+    BOTTOM_CENTER("Bottom Center"),
+    BOTTOM_RIGHT("Bottom Right")
+}
+
+@Serializable
 data class MiniPlayerConfig(
     val sizeScale: Float = 1.0f,
     val widthFraction: Float = 0.96f,
@@ -241,8 +264,39 @@ data class MiniPlayerConfig(
     val animationStyle: MiniPlayerAnimationStyle = MiniPlayerAnimationStyle.SPRING_FLOAT,
     val crossAppOverlayEnabled: Boolean = false,
     val overlayX: Int = 36,
-    val overlayY: Int = 220
-)
+    val overlayY: Int = 220,
+    // Auto-Hide Controls (default strictly 1300ms)
+    val autoHideControlsEnabled: Boolean = true,
+    val autoHideDelayMs: Long = 1300L,
+    val controlsFadeInEnabled: Boolean = true,
+    val controlsFadeOutEnabled: Boolean = true,
+    val controlsAnimationDurationMs: Int = 220,
+    // Freely Resizable Floating Video Player
+    val sizePreset: MiniPlayerSizePreset = MiniPlayerSizePreset.MEDIUM,
+    val customWidthDp: Float = 264f,
+    val customHeightDp: Float = 152f,
+    val minWidthDp: Float = 156f,
+    val maxWidthDp: Float = 380f,
+    val minHeightDp: Float = 96f,
+    val maxHeightDp: Float = 310f,
+    val aspectRatioLocked: Boolean = true,
+    val resizeHandleSizeDp: Float = 26f,
+    // Position & Snapping
+    val freePositionEnabled: Boolean = true,
+    val alignmentPreset: MiniPlayerAlignment = MiniPlayerAlignment.BOTTOM_RIGHT,
+    val edgeSnapEnabled: Boolean = true,
+    val edgeMarginDp: Float = 12f,
+    val rememberLastPosition: Boolean = true,
+    val savedPosXDp: Float = -1f,
+    val savedPosYDp: Float = -1f,
+    // Extended Visuals
+    val shadowIntensity: Float = 0.55f,
+    val useDynamicAmbientGlow: Boolean = true,
+    val ambientGlowPrimaryArgb: Long = 0xFF38BDF8,
+    val ambientGlowSecondaryArgb: Long = 0xFFA855F7
+) {
+    fun resolvedAutoHideDelayMs(): Long = autoHideDelayMs.coerceIn(500L, 10_000L)
+}
 
 @Serializable
 enum class NavBarStyle(val displayName: String) {
@@ -292,6 +346,12 @@ enum class VideoAspectRatioMode(val displayName: String) {
 }
 
 @Serializable
+enum class PlayerOrientationMode(val displayName: String) {
+    PORTRAIT("Portrait"),
+    LANDSCAPE("Landscape")
+}
+
+@Serializable
 data class PlayerPreferences(
     val defaultAspectRatio: VideoAspectRatioMode = VideoAspectRatioMode.FIT,
     val defaultSpeed: Float = 1.0f,
@@ -301,7 +361,9 @@ data class PlayerPreferences(
     val swipeGesturesEnabled: Boolean = true,
     val doubleTapSeekSeconds: Int = 10,
     val autoEnterPip: Boolean = true,
-    val keepScreenOn: Boolean = true
+    val keepScreenOn: Boolean = true,
+    val rememberOrientationPreference: Boolean = false,
+    val preferredOrientation: PlayerOrientationMode = PlayerOrientationMode.PORTRAIT
 )
 
 @Serializable
@@ -319,7 +381,15 @@ data class AudioModePreferences(
     val miniPlayerShowNextPrev: Boolean = true,
     val miniPlayerShowProgress: Boolean = true,
     val miniPlayerAccentBorder: Boolean = true,
-    val miniPlayerCompactLayout: Boolean = false
+    val miniPlayerCompactLayout: Boolean = false,
+    val miniPlayerWidthFraction: Float = 0.94f,
+    val miniPlayerPosition: MiniPlayerPosition = MiniPlayerPosition.ABOVE_NAV_CENTER,
+    val miniPlayerBorderThicknessDp: Float = 1.0f,
+    val miniPlayerBorderColorArgb: Long = 0xFFFFFFFF,
+    val miniPlayerGlowIntensity: Float = 0.85f,
+    val miniPlayerAutoHideControls: Boolean = true,
+    val miniPlayerAutoHideDelayMs: Long = 1300L,
+    val miniPlayerFadeAnimationDurationMs: Int = 220
 )
 
 @Serializable
@@ -387,6 +457,7 @@ data class LuminaSettingsSnapshot(
     val audioModePrefs: AudioModePreferences = AudioModePreferences(),
     val libraryPrefs: LibraryPreferences = LibraryPreferences(),
     val actionBar: PlaybackActionBarConfig = PlaybackActionBarConfig(),
+    val gestures: GesturePreferencesConfig = GesturePreferencesConfig(),
     val openSubtitlesApiKey: String = "",
     val driveAccountEmail: String = ""
 )

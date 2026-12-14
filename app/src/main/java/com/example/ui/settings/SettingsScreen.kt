@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayCircle
+import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.Button
@@ -49,6 +50,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -68,6 +70,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.domain.model.MediaItemModel
 import com.example.domain.model.MediaType
+import com.example.domain.model.MiniPlayerPosition
+import com.example.domain.model.PlayerOrientationMode
 import com.example.domain.model.VideoAspectRatioMode
 import com.example.ui.LuminaViewModel
 import com.example.ui.components.GlassChip
@@ -81,6 +85,7 @@ enum class SettingsDestination(val title: String) {
     APPEARANCE("Themes & Glass"),
     AMBIENT("Ambient Lighting"),
     VIDEO_PLAYER("Video Player"),
+    GESTURES("Gesture Controls"),
     ACTION_BAR("Playback Action Bar"),
     MINI_PLAYER("Mini-Player"),
     AUDIO_MODE("Audio Mode"),
@@ -95,10 +100,19 @@ enum class SettingsDestination(val title: String) {
 fun SettingsScreen(
     viewModel: LuminaViewModel,
     bottomContentPadding: Dp,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    requestedDestination: SettingsDestination? = null,
+    onConsumedRequestedDestination: () -> Unit = {}
 ) {
     val tokens = LocalGlassTokens.current
     var destination by remember { mutableStateOf(SettingsDestination.HUB) }
+
+    LaunchedEffect(requestedDestination) {
+        if (requestedDestination != null) {
+            destination = requestedDestination
+            onConsumedRequestedDestination()
+        }
+    }
 
     BackHandler(enabled = destination != SettingsDestination.HUB) {
         destination = SettingsDestination.HUB
@@ -139,10 +153,15 @@ fun SettingsScreen(
             )
             SettingsDestination.APPEARANCE -> ThemeCustomizationScreen(viewModel, bottomContentPadding)
             SettingsDestination.AMBIENT -> AmbientCustomizationScreen(viewModel, bottomContentPadding)
+            SettingsDestination.GESTURES -> GestureManagerScreen(viewModel, bottomContentPadding)
             SettingsDestination.ACTION_BAR -> ActionBarCustomizationScreen(viewModel, bottomContentPadding)
             SettingsDestination.MINI_PLAYER -> MiniPlayerCustomizationScreen(viewModel, bottomContentPadding)
             SettingsDestination.NAVIGATION -> NavBarCustomizationScreen(viewModel, bottomContentPadding)
-            SettingsDestination.VIDEO_PLAYER -> VideoPlayerSettingsView(viewModel, bottomContentPadding)
+            SettingsDestination.VIDEO_PLAYER -> VideoPlayerSettingsView(
+                viewModel = viewModel,
+                bottomContentPadding = bottomContentPadding,
+                onOpenGestures = { destination = SettingsDestination.GESTURES }
+            )
             SettingsDestination.AUDIO_MODE -> AudioModeSettingsView(viewModel, bottomContentPadding)
             SettingsDestination.SUBTITLES -> SubtitleSettingsView(viewModel, bottomContentPadding)
             SettingsDestination.LIBRARY -> LibrarySettingsView(viewModel, bottomContentPadding)
@@ -160,10 +179,11 @@ private fun SettingsHubList(
     val entries = listOf(
         Triple(SettingsDestination.APPEARANCE, Icons.Rounded.Palette, "7 glass presets, custom accents & transparency"),
         Triple(SettingsDestination.AMBIENT, Icons.Rounded.AutoAwesome, "Dynamic thumbnail glow, blur, spread & live preview"),
-        Triple(SettingsDestination.VIDEO_PLAYER, Icons.Rounded.PlayCircle, "Aspect ratio, smart shuffle, gestures & PiP"),
+        Triple(SettingsDestination.GESTURES, Icons.Rounded.TouchApp, "Video, mini-player, audio, library & conflict detector"),
+        Triple(SettingsDestination.VIDEO_PLAYER, Icons.Rounded.PlayCircle, "Portrait/Landscape default, aspect ratio & PiP"),
+        Triple(SettingsDestination.MINI_PLAYER, Icons.Rounded.PictureInPictureAlt, "1.3s auto-hide, free resize, presets, snap & live preview"),
+        Triple(SettingsDestination.AUDIO_MODE, Icons.Rounded.Headphones, "Vinyl artwork, backdrop & independent Audio Mini-Player"),
         Triple(SettingsDestination.ACTION_BAR, Icons.Rounded.Tune, "Reorder, toggle, glow, blur & pill sizing"),
-        Triple(SettingsDestination.MINI_PLAYER, Icons.Rounded.PictureInPictureAlt, "Layout, border, cross-app overlay & live preview"),
-        Triple(SettingsDestination.AUDIO_MODE, Icons.Rounded.Headphones, "Vinyl artwork, ambient backdrop & Audio Mini-Player"),
         Triple(SettingsDestination.SUBTITLES, Icons.Rounded.ClosedCaption, "Style, timing delay & OpenSubtitles API key"),
         Triple(SettingsDestination.LIBRARY, Icons.Rounded.VideoLibrary, "Card density, badges & hidden media management"),
         Triple(SettingsDestination.NAVIGATION, Icons.Rounded.Navigation, "Floating glass bar style, blur & indicators"),
@@ -237,7 +257,11 @@ private fun SettingsCategoryRow(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun VideoPlayerSettingsView(viewModel: LuminaViewModel, bottomContentPadding: Dp) {
+private fun VideoPlayerSettingsView(
+    viewModel: LuminaViewModel,
+    bottomContentPadding: Dp,
+    onOpenGestures: () -> Unit
+) {
     val tokens = LocalGlassTokens.current
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val p = settings.playerPrefs
@@ -271,9 +295,26 @@ private fun VideoPlayerSettingsView(viewModel: LuminaViewModel, bottomContentPad
                     },
                     valueRange = 0.5f..2.0f
                 )
+
+                Text("Startup Orientation Mode (Portrait is Default)", style = MaterialTheme.typography.titleSmall, color = tokens.textPrimary)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PlayerOrientationMode.entries.forEach { mode ->
+                        GlassChip(
+                            label = mode.displayName,
+                            selected = p.preferredOrientation == mode,
+                            onClick = { viewModel.updatePlayerPrefs(p.copy(preferredOrientation = mode)) }
+                        )
+                    }
+                }
             }
         }
 
+        SettingsToggleCard(
+            title = "Remember Orientation Preference",
+            subtitle = "Keep last used Portrait/Landscape mode across videos (off = always start Portrait)",
+            checked = p.rememberOrientationPreference,
+            onCheckedChange = { viewModel.updatePlayerPrefs(p.copy(rememberOrientationPreference = it)) }
+        )
         SettingsToggleCard(
             title = "Smart Shuffle Queue",
             subtitle = "Auto-generate a shuffled queue starting from selected video",
@@ -304,9 +345,16 @@ private fun VideoPlayerSettingsView(viewModel: LuminaViewModel, bottomContentPad
             checked = p.keepScreenOn,
             onCheckedChange = { viewModel.updatePlayerPrefs(p.copy(keepScreenOn = it)) }
         )
+
+        OutlinedButton(onClick = onOpenGestures, modifier = Modifier.fillMaxWidth()) {
+            Icon(Icons.Rounded.TouchApp, contentDescription = null)
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("Customize All 12 Video Player Gestures")
+        }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AudioModeSettingsView(viewModel: LuminaViewModel, bottomContentPadding: Dp) {
     val tokens = LocalGlassTokens.current
@@ -333,7 +381,7 @@ private fun AudioModeSettingsView(viewModel: LuminaViewModel, bottomContentPaddi
             .padding(bottom = bottomContentPadding + 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("Live Audio Mini-Player Preview", style = MaterialTheme.typography.titleSmall, color = tokens.textPrimary)
+        Text("Live Audio Mini-Player Preview (Tap to reveal auto-hidden controls)", style = MaterialTheme.typography.titleSmall, color = tokens.textPrimary)
         AudioMiniPlayer(
             item = sampleTrack,
             isPlaying = true,
@@ -342,6 +390,7 @@ private fun AudioModeSettingsView(viewModel: LuminaViewModel, bottomContentPaddi
             prefs = a,
             ambientConfig = settings.ambient,
             ambientEngine = viewModel.ambientEngine,
+            gesturesConfig = settings.gestures,
             onExpand = {},
             onTogglePlayPause = {},
             onPrevious = {},
@@ -368,14 +417,20 @@ private fun AudioModeSettingsView(viewModel: LuminaViewModel, bottomContentPaddi
             onCheckedChange = { viewModel.updateAudioModePrefs(a.copy(showPlaybackSpeedChip = it)) }
         )
 
-        Text("Audio Mini-Player Customization", style = MaterialTheme.typography.titleSmall, color = tokens.textPrimary)
+        Text("Independent Audio Mini-Player Customization", style = MaterialTheme.typography.titleSmall, color = tokens.textPrimary)
         GlassSurface(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Width: ${(a.miniPlayerWidthFraction * 100).toInt()}%", color = tokens.textPrimary)
+                Slider(
+                    value = a.miniPlayerWidthFraction,
+                    onValueChange = { viewModel.updateAudioModePrefs(a.copy(miniPlayerWidthFraction = it)) },
+                    valueRange = 0.65f..1.0f
+                )
                 Text("Height: ${a.miniPlayerHeightDp.toInt()} dp", color = tokens.textPrimary)
                 Slider(
                     value = a.miniPlayerHeightDp,
                     onValueChange = { viewModel.updateAudioModePrefs(a.copy(miniPlayerHeightDp = it)) },
-                    valueRange = 56f..92f
+                    valueRange = 56f..96f
                 )
                 Text("Corner Radius: ${a.miniPlayerCornerRadiusDp.toInt()} dp", color = tokens.textPrimary)
                 Slider(
@@ -395,8 +450,81 @@ private fun AudioModeSettingsView(viewModel: LuminaViewModel, bottomContentPaddi
                     onValueChange = { viewModel.updateAudioModePrefs(a.copy(miniPlayerBlurDp = it)) },
                     valueRange = 0f..36f
                 )
+                Text("Border Thickness: ${"%.1f".format(a.miniPlayerBorderThicknessDp)} dp", color = tokens.textPrimary)
+                Slider(
+                    value = a.miniPlayerBorderThicknessDp,
+                    onValueChange = { viewModel.updateAudioModePrefs(a.copy(miniPlayerBorderThicknessDp = it)) },
+                    valueRange = 0.5f..3.0f
+                )
+                Text("Glow Intensity: ${(a.miniPlayerGlowIntensity * 100).toInt()}%", color = tokens.textPrimary)
+                Slider(
+                    value = a.miniPlayerGlowIntensity,
+                    onValueChange = { viewModel.updateAudioModePrefs(a.copy(miniPlayerGlowIntensity = it)) },
+                    valueRange = 0f..1.4f
+                )
+                Text("Dock Position", color = tokens.textPrimary)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MiniPlayerPosition.entries.forEach { pos ->
+                        GlassChip(
+                            label = pos.displayName,
+                            selected = a.miniPlayerPosition == pos,
+                            onClick = { viewModel.updateAudioModePrefs(a.copy(miniPlayerPosition = pos)) }
+                        )
+                    }
+                }
+                ColorSwatchPickerRow(
+                    label = "Custom Border Color (when Ambient Border is off)",
+                    selectedArgb = a.miniPlayerBorderColorArgb,
+                    onSelect = { viewModel.updateAudioModePrefs(a.copy(miniPlayerBorderColorArgb = it, miniPlayerAccentBorder = false)) }
+                )
             }
         }
+
+        GlassSurface(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Auto-Hide Audio Mini Controls", style = MaterialTheme.typography.titleSmall, color = tokens.textPrimary)
+                        Text("Fade buttons out after inactivity while preserving art & progress", style = MaterialTheme.typography.bodySmall, color = tokens.textSecondary)
+                    }
+                    Switch(
+                        checked = a.miniPlayerAutoHideControls,
+                        onCheckedChange = { viewModel.updateAudioModePrefs(a.copy(miniPlayerAutoHideControls = it)) }
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Auto-Hide Delay: ${a.miniPlayerAutoHideDelayMs} ms (${"%.1f".format(a.miniPlayerAutoHideDelayMs / 1000f)}s)", color = tokens.textPrimary)
+                    GlassChip(
+                        label = "Reset 1.3s",
+                        selected = a.miniPlayerAutoHideDelayMs == 1300L,
+                        onClick = { viewModel.updateAudioModePrefs(a.copy(miniPlayerAutoHideDelayMs = 1300L)) }
+                    )
+                }
+                Slider(
+                    value = a.miniPlayerAutoHideDelayMs.toFloat(),
+                    onValueChange = {
+                        val snapped = ((it / 100f).toInt() * 100L).coerceIn(500L, 5000L)
+                        viewModel.updateAudioModePrefs(a.copy(miniPlayerAutoHideDelayMs = snapped))
+                    },
+                    valueRange = 500f..5000f
+                )
+                Text("Fade Animation Duration: ${a.miniPlayerFadeAnimationDurationMs} ms", color = tokens.textPrimary)
+                Slider(
+                    value = a.miniPlayerFadeAnimationDurationMs.toFloat(),
+                    onValueChange = { viewModel.updateAudioModePrefs(a.copy(miniPlayerFadeAnimationDurationMs = it.toInt().coerceIn(80, 500))) },
+                    valueRange = 80f..500f
+                )
+            }
+        }
+
         SettingsToggleCard(
             title = "Compact Audio Mini-Player Layout",
             subtitle = "Streamlined bar hiding the dedicated expand icon",
@@ -452,7 +580,6 @@ private fun SubtitleSettingsView(viewModel: LuminaViewModel, bottomContentPaddin
             .padding(bottom = bottomContentPadding + 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Live Subtitle Preview
         GlassSurface(modifier = Modifier.fillMaxWidth(), strong = true) {
             Box(
                 modifier = Modifier
@@ -618,7 +745,7 @@ private fun AboutSettingsView(bottomContentPadding: Dp) {
                 Text("Lumina Media Player", style = MaterialTheme.typography.headlineSmall, color = tokens.textPrimary)
                 Text("Version 1.0 • Android Media3 & Glassmorphism Engine", style = MaterialTheme.typography.bodyMedium, color = tokens.primaryAccent)
                 Text(
-                    "Built with Jetpack Compose, AndroidX Media3 ExoPlayer, MediaSessionService for background playback & lock-screen controls, Palette-powered dynamic ambient lighting, Room persistence, and versioned local/SAF/Google Drive settings backup.",
+                    "Built with Jetpack Compose, AndroidX Media3 ExoPlayer, MediaSessionService for background playback & lock-screen controls, Palette-powered dynamic ambient lighting, customizable gesture engine, freely resizable floating mini-player, Room persistence, and versioned local/SAF/Google Drive settings backup.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = tokens.textSecondary
                 )
@@ -663,16 +790,16 @@ fun ColorSwatchPickerRow(
 ) {
     val tokens = LocalGlassTokens.current
     val swatches = listOf(
-        0xFF38BDF8L, // Cyan
-        0xFFA855F7L, // Purple
-        0xFF34D399L, // Emerald
-        0xFFF472B6L, // Rose
-        0xFFFB923CL, // Amber
-        0xFF3B82F6L, // Blue
-        0xFFE2E8F0L, // Slate Light
-        0xFF070912L, // Midnight Dark
-        0xFF060E14L, // Aurora Dark
-        0xFFF1F5F9L  // Crystal Light
+        0xFF38BDF8L,
+        0xFFA855F7L,
+        0xFF34D399L,
+        0xFFF472B6L,
+        0xFFFB923CL,
+        0xFF3B82F6L,
+        0xFFE2E8F0L,
+        0xFF070912L,
+        0xFF060E14L,
+        0xFFF1F5F9L
     )
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(label, style = MaterialTheme.typography.labelLarge, color = tokens.textPrimary)

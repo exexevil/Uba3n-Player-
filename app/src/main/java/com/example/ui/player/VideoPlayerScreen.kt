@@ -22,9 +22,9 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -61,6 +61,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Replay10
+import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
@@ -82,8 +83,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -92,11 +96,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -124,11 +129,20 @@ import com.example.ambient.rememberMediaAmbientPalette
 import com.example.ambient.rememberResolvedAmbientColors
 import com.example.domain.model.AmbientLightingConfig
 import com.example.domain.model.AmbientPosition
+import com.example.domain.model.GestureAction
+import com.example.domain.model.GestureId
+import com.example.domain.model.GesturePreferencesConfig
+import com.example.domain.model.GestureRuleConfig
 import com.example.domain.model.MediaItemModel
 import com.example.domain.model.PlaybackActionId
+import com.example.domain.model.PlayerOrientationMode
 import com.example.domain.model.SubtitleStyleConfig
 import com.example.domain.model.VideoAspectRatioMode
 import com.example.domain.model.formatDurationMs
+import com.example.gestures.DetectedGestureKind
+import com.example.gestures.detectMultiAxisAndPinchGestures
+import com.example.gestures.effectiveSwipeDistancePx
+import com.example.gestures.matches
 import com.example.subtitles.SubtitleCueParser
 import com.example.ui.LuminaViewModel
 import com.example.ui.components.GlassChip
@@ -137,7 +151,9 @@ import com.example.ui.components.GlassPlaybackActionBar
 import com.example.ui.components.GlassPillButton
 import com.example.ui.components.GlassSurface
 import com.example.ui.theme.LocalGlassTokens
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @OptIn(UnstableApi::class)
 @Composable
@@ -145,12 +161,14 @@ fun VideoPlayerScreen(
     viewModel: LuminaViewModel,
     onOpenQueue: () -> Unit,
     onOpenSubtitles: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onOpenActionBarSettings: (() -> Unit)? = null
 ) {
     val tokens = LocalGlassTokens.current
     val context = LocalContext.current
     val activity = context as? Activity
     val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
 
     val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
     val subtitleState by viewModel.subtitleState.collectAsStateWithLifecycle()
@@ -158,33 +176,47 @@ fun VideoPlayerScreen(
     val item = playbackState.currentItem ?: return
 
     var controlsVisible by remember { mutableStateOf(true) }
-    var interactionNonce by remember { mutableStateOf(0) }
+    var interactionNonce by remember { mutableIntStateOf(0) }
     var speedMenuOpen by remember { mutableStateOf(false) }
     var audioTrackDialogOpen by remember { mutableStateOf(false) }
     var gestureHudText by remember { mutableStateOf<String?>(null) }
     var draggingProgress by remember { mutableStateOf(false) }
     var sliderVal by remember { mutableFloatStateOf(0f) }
     var dragTransitionOffsetY by remember { mutableFloatStateOf(0f) }
+    var pinchZoomScale by remember(item.mediaKey) { mutableFloatStateOf(1f) }
+    var volumeAccum by remember { mutableFloatStateOf(0f) }
 
     val extracted = rememberMediaAmbientPalette(item, viewModel.ambientEngine, tokens.config)
     val (glowPrimary, glowSecondary) = rememberResolvedAmbientColors(extracted, settings.ambient, tokens.config)
 
-    // Back button exits portrait immersive fullscreen first, otherwise minimizes smoothly to mini-player
+    val isLandscape = playbackState.orientationMode == PlayerOrientationMode.LANDSCAPE
+    val isFullViewport = playbackState.isFullscreen || isLandscape
+
+    // Back button exits Landscape -> Portrait, Fullscreen -> Standard Portrait, or minimizes to mini-player
     BackHandler {
-        if (playbackState.isFullscreen) {
-            viewModel.playback.setFullscreen(false)
-        } else {
-            viewModel.playback.minimizeToMiniPlayer()
+        when {
+            playbackState.orientationMode == PlayerOrientationMode.LANDSCAPE -> {
+                viewModel.playback.setOrientationMode(PlayerOrientationMode.PORTRAIT)
+            }
+            playbackState.isFullscreen -> {
+                viewModel.playback.setFullscreen(false)
+            }
+            else -> {
+                viewModel.playback.minimizeToMiniPlayer()
+            }
         }
     }
 
-    // Keep playback strictly Portrait; hide system bars when in Portrait Immersive Fullscreen
-    DisposableEffect(playbackState.isFullscreen) {
+    // Explicit Portrait/Landscape controller (Portrait always default; Landscape ONLY on user toggle)
+    DisposableEffect(playbackState.isFullscreen, playbackState.orientationMode) {
         val window = activity?.window
         if (window != null) {
             val controller = WindowCompat.getInsetsController(window, window.decorView)
-            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-            if (playbackState.isFullscreen) {
+            activity.requestedOrientation = when (playbackState.orientationMode) {
+                PlayerOrientationMode.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                PlayerOrientationMode.LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            }
+            if (playbackState.isFullscreen || playbackState.orientationMode == PlayerOrientationMode.LANDSCAPE) {
                 controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
                 controller.hide(WindowInsetsCompat.Type.systemBars())
             } else {
@@ -239,7 +271,7 @@ fun VideoPlayerScreen(
     }
 
     val ambientVideoEnabled = settings.ambient.enabled &&
-        if (playbackState.isFullscreen) settings.ambient.fullscreenLighting else settings.ambient.videoSpecificLighting
+        if (isFullViewport) settings.ambient.fullscreenLighting else settings.ambient.videoSpecificLighting
 
     val videoWidth = playbackState.videoWidth.takeIf { it > 0 } ?: item.width
     val videoHeight = playbackState.videoHeight.takeIf { it > 0 } ?: item.height
@@ -259,9 +291,9 @@ fun VideoPlayerScreen(
     }
     val keepScreenOn = settings.playerPrefs.keepScreenOn
 
-    // Single persistent PlayerView instance moved cleanly between standard & immersive portrait containers
+    // Single persistent PlayerView instance moved cleanly between Portrait, Fullscreen & Landscape containers
     val persistentPlayerSurface = remember {
-        movableContentOf<Player?, Int, Boolean> { boundPlayer, targetResizeMode, targetKeepOn ->
+        movableContentOf<Player?, Int, Boolean, Float> { boundPlayer, targetResizeMode, targetKeepOn, zoomScale ->
             AndroidView(
                 factory = { ctx ->
                     PlayerView(ctx).apply {
@@ -285,7 +317,12 @@ fun VideoPlayerScreen(
                         pv.keepScreenOn = targetKeepOn
                     }
                 },
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = zoomScale
+                        scaleY = zoomScale
+                    }
             )
         }
     }
@@ -296,21 +333,102 @@ fun VideoPlayerScreen(
         label = "swipeOffset"
     )
     val fullscreenCorner by animateDpAsState(
-        targetValue = if (playbackState.isFullscreen && ambientVideoEnabled) 18.dp else 0.dp,
+        targetValue = if (isFullViewport && ambientVideoEnabled) 18.dp else 0.dp,
         label = "fullscreenCorner"
     )
 
-    val swipeThresholdUpPx = with(density) { 64.dp.toPx() }
-    val swipeThresholdDownPx = with(density) { 80.dp.toPx() }
+    val adjustBrightness: (Float, Boolean) -> Unit = { delta, showHud ->
+        brightnessLevel = (brightnessLevel + delta).coerceIn(0.05f, 1f)
+        activity?.window?.let { w ->
+            val lp = w.attributes
+            lp.screenBrightness = brightnessLevel
+            w.attributes = lp
+        }
+        if (showHud) {
+            gestureHudText = "Brightness ${(brightnessLevel * 100).toInt()}%"
+        }
+    }
 
-    val handleCenterVerticalGestureEnd: (Float, Float) -> Unit = { totalDeltaY, velocityY ->
-        dragTransitionOffsetY = 0f
-        if (!playbackState.isControlsLocked) {
-            if (!playbackState.isFullscreen && (totalDeltaY < -swipeThresholdUpPx || velocityY < -650f)) {
-                viewModel.playback.setFullscreen(true)
-            } else if (playbackState.isFullscreen && (totalDeltaY > swipeThresholdDownPx || velocityY > 680f)) {
-                viewModel.playback.minimizeToMiniPlayer()
+    val adjustVolume: (Float, Boolean) -> Unit = { delta, showHud ->
+        val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        val curVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+        volumeAccum += delta * maxVol
+        val step = volumeAccum.toInt()
+        if (step != 0) {
+            volumeAccum -= step
+            val next = (curVol + step).coerceIn(0, maxVol)
+            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0)
+            if (showHud) {
+                gestureHudText = "Volume ${(next * 100) / maxVol}%"
             }
+        }
+    }
+
+    fun executeVideoGestureAction(action: GestureAction, rule: GestureRuleConfig, directionSign: Float = 1f) {
+        if (action == GestureAction.NONE) return
+        if (rule.hapticFeedback) {
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
+        when (action) {
+            GestureAction.TOGGLE_CONTROLS -> {
+                controlsVisible = !controlsVisible
+                interactionNonce++
+            }
+            GestureAction.PLAY_PAUSE -> {
+                viewModel.playback.togglePlayPause()
+                interactionNonce++
+                if (rule.visualFeedback) gestureHudText = if (playbackState.isPlaying) "Paused" else "Playing"
+            }
+            GestureAction.SEEK_FORWARD -> {
+                val sec = rule.seekSeconds.coerceAtLeast(1)
+                viewModel.playback.seekBy(sec * 1000L)
+                if (rule.visualFeedback) gestureHudText = "+${sec}s"
+            }
+            GestureAction.SEEK_BACKWARD -> {
+                val sec = rule.seekSeconds.coerceAtLeast(1)
+                viewModel.playback.seekBy(-sec * 1000L)
+                if (rule.visualFeedback) gestureHudText = "-${sec}s"
+            }
+            GestureAction.NEXT_TRACK -> {
+                viewModel.playback.nextTrack()
+                if (rule.visualFeedback) gestureHudText = "Next Video"
+            }
+            GestureAction.PREVIOUS_TRACK -> {
+                viewModel.playback.previousTrack()
+                if (rule.visualFeedback) gestureHudText = "Previous Video"
+            }
+            GestureAction.ENTER_FULLSCREEN -> viewModel.playback.setFullscreen(true)
+            GestureAction.EXIT_FULLSCREEN -> viewModel.playback.setFullscreen(false)
+            GestureAction.TOGGLE_FULLSCREEN -> viewModel.playback.setFullscreen(!playbackState.isFullscreen)
+            GestureAction.MINIMIZE_TO_MINI_PLAYER -> viewModel.playback.minimizeToMiniPlayer()
+            GestureAction.TOGGLE_ORIENTATION -> {
+                viewModel.playback.toggleOrientationMode()
+                if (settings.playerPrefs.rememberOrientationPreference) {
+                    val next = if (playbackState.orientationMode == PlayerOrientationMode.PORTRAIT) {
+                        PlayerOrientationMode.LANDSCAPE
+                    } else {
+                        PlayerOrientationMode.PORTRAIT
+                    }
+                    viewModel.updatePlayerPrefs(settings.playerPrefs.copy(preferredOrientation = next))
+                }
+            }
+            GestureAction.TOGGLE_LOCK -> viewModel.playback.toggleControlsLocked()
+            GestureAction.TOGGLE_MUTE -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, 0)
+                }
+                if (rule.visualFeedback) gestureHudText = "Mute Toggled"
+            }
+            GestureAction.CYCLE_ASPECT_RATIO -> {
+                pinchZoomScale = 1f
+                viewModel.playback.cycleAspectRatio()
+                if (rule.visualFeedback) gestureHudText = "Aspect Updated"
+            }
+            GestureAction.SCRUB_SEEK -> {
+                val delta = (directionSign * rule.seekSeconds * 1000L).toLong()
+                viewModel.playback.seekBy(delta)
+            }
+            else -> Unit
         }
     }
 
@@ -318,12 +436,12 @@ fun VideoPlayerScreen(
         primaryColor = glowPrimary,
         secondaryColor = glowSecondary,
         config = settings.ambient.copy(enabled = ambientVideoEnabled),
-        overridePosition = if (playbackState.isFullscreen) AmbientPosition.SURROUND else AmbientPosition.BEHIND,
+        overridePosition = if (isFullViewport) AmbientPosition.SURROUND else AmbientPosition.BEHIND,
         modifier = modifier
             .fillMaxSize()
-            .background(if (playbackState.isFullscreen) Color(0xFF03050B) else tokens.background)
+            .background(if (isFullViewport) Color(0xFF03050B) else tokens.background)
             .graphicsLayer {
-                if (playbackState.isFullscreen && animatedDragOffset > 0f) {
+                if (isFullViewport && animatedDragOffset > 0f) {
                     translationY = animatedDragOffset * 0.45f
                     val shrink = (1f - (animatedDragOffset / 2200f)).coerceIn(0.86f, 1f)
                     scaleX = shrink
@@ -331,39 +449,43 @@ fun VideoPlayerScreen(
                 }
             }
     ) {
-        if (playbackState.isFullscreen) {
-            // Portrait Immersive Fullscreen with Dynamic Ambient Surround outside non-matching aspect frames
-            Box(
+        if (isFullViewport) {
+            // Portrait Immersive Fullscreen OR Explicit Landscape Viewport with aspect-preserved framing + Surround Ambient Glow
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
                     .testTag("video_immersive_fullscreen")
             ) {
+                val containerAspect = (maxWidth.value / maxHeight.value.coerceAtLeast(1f)).coerceAtLeast(0.2f)
+                val targetAspect = when (playbackState.aspectRatio) {
+                    VideoAspectRatioMode.FIT -> naturalAspectRatio
+                    VideoAspectRatioMode.SIXTEEN_NINE -> 16f / 9f
+                    VideoAspectRatioMode.FOUR_THREE -> 4f / 3f
+                    VideoAspectRatioMode.ZOOM, VideoAspectRatioMode.STRETCH -> containerAspect
+                }
+
                 val frameModifier = when (playbackState.aspectRatio) {
-                    VideoAspectRatioMode.FIT -> if (naturalAspectRatio > 0.72f) {
-                        Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(naturalAspectRatio)
-                    } else {
-                        Modifier.fillMaxSize()
-                    }
-                    VideoAspectRatioMode.SIXTEEN_NINE -> Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(16f / 9f)
-                    VideoAspectRatioMode.FOUR_THREE -> Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(4f / 3f)
                     VideoAspectRatioMode.ZOOM,
                     VideoAspectRatioMode.STRETCH -> Modifier.fillMaxSize()
+                    else -> if (targetAspect >= containerAspect) {
+                        Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(targetAspect)
+                    } else {
+                        Modifier
+                            .fillMaxHeight()
+                            .aspectRatio(targetAspect)
+                    }
                 }
 
                 Box(
                     modifier = Modifier
                         .align(Alignment.Center)
-                        .padding(horizontal = if (ambientVideoEnabled && naturalAspectRatio > 0.75f) 8.dp else 0.dp)
+                        .padding(horizontal = if (ambientVideoEnabled && !isLandscape && targetAspect > 0.75f) 8.dp else 0.dp)
                         .then(frameModifier)
                         .clip(RoundedCornerShape(fullscreenCorner))
                         .then(
-                            if (ambientVideoEnabled && naturalAspectRatio > 0.75f) {
+                            if (ambientVideoEnabled && targetAspect != containerAspect) {
                                 Modifier.border(
                                     1.dp,
                                     glowPrimary.copy(alpha = 0.35f),
@@ -371,49 +493,61 @@ fun VideoPlayerScreen(
                                 )
                             } else Modifier
                         )
-                        .background(Color.Black.copy(alpha = 0.85f))
+                        .background(Color.Black.copy(alpha = 0.88f))
                 ) {
-                    persistentPlayerSurface(player, resizeMode, keepScreenOn)
+                    persistentPlayerSurface(player, resizeMode, keepScreenOn, pinchZoomScale)
                 }
 
-                // Gesture Layer across full immersive surface
                 VideoGestureOverlay(
-                    gesturesEnabled = settings.playerPrefs.swipeGesturesEnabled && !playbackState.isControlsLocked,
-                    doubleTapSeekSec = settings.playerPrefs.doubleTapSeekSeconds,
-                    isFullscreen = true,
-                    onTap = {
-                        controlsVisible = !controlsVisible
-                        interactionNonce++
-                    },
-                    onDoubleTapSeek = { deltaMs ->
-                        viewModel.playback.seekBy(deltaMs)
-                        gestureHudText = if (deltaMs > 0) "+${deltaMs / 1000}s" else "${deltaMs / 1000}s"
-                    },
-                    onBrightnessDrag = { delta ->
-                        brightnessLevel = (brightnessLevel + delta).coerceIn(0.05f, 1f)
-                        activity?.window?.let { w ->
-                            val lp = w.attributes
-                            lp.screenBrightness = brightnessLevel
-                            w.attributes = lp
+                    gesturesConfig = settings.gestures,
+                    legacySwipeEnabled = settings.playerPrefs.swipeGesturesEnabled,
+                    legacyDoubleTapSec = settings.playerPrefs.doubleTapSeekSeconds,
+                    isControlsLocked = playbackState.isControlsLocked,
+                    isFullscreen = isFullViewport,
+                    currentPositionMs = playbackState.currentPositionMs,
+                    durationMs = duration,
+                    currentSpeed = playbackState.playbackSpeed,
+                    onDispatchAction = { action, rule, dir -> executeVideoGestureAction(action, rule, dir) },
+                    onBrightnessDrag = adjustBrightness,
+                    onVolumeDrag = adjustVolume,
+                    onScrubSeekPreview = { targetMs, deltaSec, showHud ->
+                        if (showHud) {
+                            val sign = if (deltaSec >= 0) "+" else ""
+                            gestureHudText = "${formatDurationMs(targetMs)} ($sign${deltaSec}s)"
                         }
-                        gestureHudText = "Brightness ${(brightnessLevel * 100).toInt()}%"
                     },
-                    onVolumeDrag = { delta ->
-                        val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-                        val curVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-                        val step = if (delta > 0.04f) 1 else if (delta < -0.04f) -1 else 0
-                        if (step != 0) {
-                            val next = (curVol + step).coerceIn(0, maxVol)
-                            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0)
-                            gestureHudText = "Volume ${(next * 100) / maxVol}%"
-                        }
+                    onScrubSeekCommit = { targetMs -> viewModel.playback.seekTo(targetMs) },
+                    onTempSpeedChange = { spd, hudLabel ->
+                        viewModel.playback.setPlaybackSpeed(spd)
+                        gestureHudText = hudLabel
+                    },
+                    onPinchZoom = { zoomFactor, showHud ->
+                        pinchZoomScale = (pinchZoomScale * zoomFactor).coerceIn(1.0f, 2.6f)
+                        if (showHud) gestureHudText = "Zoom ${"%.1f".format(pinchZoomScale)}x"
                     },
                     onCenterVerticalDrag = { totalY ->
-                        if (totalY > 0f) {
-                            dragTransitionOffsetY = totalY.coerceAtMost(320f)
+                        if (totalY > 0f) dragTransitionOffsetY = totalY.coerceAtMost(320f)
+                    },
+                    onCenterVerticalDragEnd = { totalDeltaY, velocityY, swipeUpRule, swipeDownRule ->
+                        dragTransitionOffsetY = 0f
+                        if (playbackState.isControlsLocked) return@VideoGestureOverlay
+                        val downThreshold = swipeDownRule.effectiveSwipeDistancePx(density.density)
+                        if (totalDeltaY > downThreshold || velocityY > 680f) {
+                            if (swipeDownRule.enabled && settings.gestures.masterEnabled) {
+                                if (swipeDownRule.action == GestureAction.EXIT_FULLSCREEN && isLandscape) {
+                                    viewModel.playback.setOrientationMode(PlayerOrientationMode.PORTRAIT)
+                                } else {
+                                    executeVideoGestureAction(swipeDownRule.action, swipeDownRule, 1f)
+                                }
+                            } else {
+                                viewModel.playback.minimizeToMiniPlayer()
+                            }
+                        } else if (totalDeltaY < -swipeUpRule.effectiveSwipeDistancePx(density.density) || velocityY < -680f) {
+                            if (swipeUpRule.enabled && settings.gestures.masterEnabled) {
+                                executeVideoGestureAction(swipeUpRule.action, swipeUpRule, -1f)
+                            }
                         }
                     },
-                    onCenterVerticalDragEnd = handleCenterVerticalGestureEnd,
                     modifier = Modifier.fillMaxSize()
                 )
 
@@ -439,7 +573,8 @@ fun VideoPlayerScreen(
                 PlayerControlsOverlay(
                     visible = controlsVisible,
                     isLocked = playbackState.isControlsLocked,
-                    isFullscreen = true,
+                    isFullscreen = isFullViewport,
+                    orientationMode = playbackState.orientationMode,
                     isPlaying = playbackState.isPlaying,
                     title = item.title,
                     positionMs = if (draggingProgress) (sliderVal * duration).toLong() else playbackState.currentPositionMs,
@@ -465,10 +600,32 @@ fun VideoPlayerScreen(
                         draggingProgress = false
                     },
                     onOpenSpeed = { speedMenuOpen = true },
-                    onCycleAspect = { viewModel.playback.cycleAspectRatio() },
+                    onCycleAspect = {
+                        pinchZoomScale = 1f
+                        viewModel.playback.cycleAspectRatio()
+                    },
                     onOpenAudioTracks = { audioTrackDialogOpen = true },
                     onOpenSubtitles = onOpenSubtitles,
-                    onToggleFullscreen = { viewModel.playback.setFullscreen(false) }
+                    onToggleOrientation = {
+                        viewModel.playback.toggleOrientationMode()
+                        if (settings.playerPrefs.rememberOrientationPreference) {
+                            val next = if (playbackState.orientationMode == PlayerOrientationMode.PORTRAIT) {
+                                PlayerOrientationMode.LANDSCAPE
+                            } else {
+                                PlayerOrientationMode.PORTRAIT
+                            }
+                            viewModel.updatePlayerPrefs(settings.playerPrefs.copy(preferredOrientation = next))
+                        }
+                        interactionNonce++
+                    },
+                    onToggleFullscreen = {
+                        if (isLandscape) {
+                            viewModel.playback.setOrientationMode(PlayerOrientationMode.PORTRAIT)
+                            viewModel.playback.setFullscreen(false)
+                        } else {
+                            viewModel.playback.setFullscreen(false)
+                        }
+                    }
                 )
             }
         } else {
@@ -484,6 +641,7 @@ fun VideoPlayerScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .aspectRatio(standardContainerAspect)
+                        .clip(RoundedCornerShape(0.dp))
                         .background(Color.Black)
                         .graphicsLayer {
                             if (animatedDragOffset < 0f) {
@@ -493,45 +651,55 @@ fun VideoPlayerScreen(
                             }
                         }
                 ) {
-                    persistentPlayerSurface(player, resizeMode, keepScreenOn)
+                    persistentPlayerSurface(player, resizeMode, keepScreenOn, pinchZoomScale)
 
                     VideoGestureOverlay(
-                        gesturesEnabled = settings.playerPrefs.swipeGesturesEnabled && !playbackState.isControlsLocked,
-                        doubleTapSeekSec = settings.playerPrefs.doubleTapSeekSeconds,
+                        gesturesConfig = settings.gestures,
+                        legacySwipeEnabled = settings.playerPrefs.swipeGesturesEnabled,
+                        legacyDoubleTapSec = settings.playerPrefs.doubleTapSeekSeconds,
+                        isControlsLocked = playbackState.isControlsLocked,
                         isFullscreen = false,
-                        onTap = {
-                            controlsVisible = !controlsVisible
-                            interactionNonce++
-                        },
-                        onDoubleTapSeek = { deltaMs ->
-                            viewModel.playback.seekBy(deltaMs)
-                            gestureHudText = if (deltaMs > 0) "+${deltaMs / 1000}s" else "${deltaMs / 1000}s"
-                        },
-                        onBrightnessDrag = { delta ->
-                            brightnessLevel = (brightnessLevel + delta).coerceIn(0.05f, 1f)
-                            activity?.window?.let { w ->
-                                val lp = w.attributes
-                                lp.screenBrightness = brightnessLevel
-                                w.attributes = lp
+                        currentPositionMs = playbackState.currentPositionMs,
+                        durationMs = duration,
+                        currentSpeed = playbackState.playbackSpeed,
+                        onDispatchAction = { action, rule, dir -> executeVideoGestureAction(action, rule, dir) },
+                        onBrightnessDrag = adjustBrightness,
+                        onVolumeDrag = adjustVolume,
+                        onScrubSeekPreview = { targetMs, deltaSec, showHud ->
+                            if (showHud) {
+                                val sign = if (deltaSec >= 0) "+" else ""
+                                gestureHudText = "${formatDurationMs(targetMs)} ($sign${deltaSec}s)"
                             }
-                            gestureHudText = "Brightness ${(brightnessLevel * 100).toInt()}%"
                         },
-                        onVolumeDrag = { delta ->
-                            val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-                            val curVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-                            val step = if (delta > 0.04f) 1 else if (delta < -0.04f) -1 else 0
-                            if (step != 0) {
-                                val next = (curVol + step).coerceIn(0, maxVol)
-                                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0)
-                                gestureHudText = "Volume ${(next * 100) / maxVol}%"
-                            }
+                        onScrubSeekCommit = { targetMs -> viewModel.playback.seekTo(targetMs) },
+                        onTempSpeedChange = { spd, hudLabel ->
+                            viewModel.playback.setPlaybackSpeed(spd)
+                            gestureHudText = hudLabel
+                        },
+                        onPinchZoom = { zoomFactor, showHud ->
+                            pinchZoomScale = (pinchZoomScale * zoomFactor).coerceIn(1.0f, 2.6f)
+                            if (showHud) gestureHudText = "Zoom ${"%.1f".format(pinchZoomScale)}x"
                         },
                         onCenterVerticalDrag = { totalY ->
-                            if (totalY < 0f) {
-                                dragTransitionOffsetY = totalY.coerceAtLeast(-220f)
+                            if (totalY < 0f) dragTransitionOffsetY = totalY.coerceAtLeast(-220f)
+                        },
+                        onCenterVerticalDragEnd = { totalDeltaY, velocityY, swipeUpRule, swipeDownRule ->
+                            dragTransitionOffsetY = 0f
+                            if (playbackState.isControlsLocked) return@VideoGestureOverlay
+                            val upThreshold = swipeUpRule.effectiveSwipeDistancePx(density.density)
+                            val downThreshold = swipeDownRule.effectiveSwipeDistancePx(density.density)
+                            if (totalDeltaY < -upThreshold || velocityY < -650f) {
+                                if (swipeUpRule.enabled && settings.gestures.masterEnabled) {
+                                    executeVideoGestureAction(swipeUpRule.action, swipeUpRule, -1f)
+                                } else {
+                                    viewModel.playback.setFullscreen(true)
+                                }
+                            } else if (totalDeltaY > downThreshold || velocityY > 680f) {
+                                if (swipeDownRule.enabled && settings.gestures.masterEnabled) {
+                                    executeVideoGestureAction(swipeDownRule.action, swipeDownRule, 1f)
+                                }
                             }
                         },
-                        onCenterVerticalDragEnd = handleCenterVerticalGestureEnd,
                         modifier = Modifier.fillMaxSize()
                     )
 
@@ -558,6 +726,7 @@ fun VideoPlayerScreen(
                         visible = controlsVisible,
                         isLocked = playbackState.isControlsLocked,
                         isFullscreen = false,
+                        orientationMode = playbackState.orientationMode,
                         isPlaying = playbackState.isPlaying,
                         title = item.title,
                         positionMs = if (draggingProgress) (sliderVal * duration).toLong() else playbackState.currentPositionMs,
@@ -583,9 +752,21 @@ fun VideoPlayerScreen(
                             draggingProgress = false
                         },
                         onOpenSpeed = { speedMenuOpen = true },
-                        onCycleAspect = { viewModel.playback.cycleAspectRatio() },
+                        onCycleAspect = {
+                            pinchZoomScale = 1f
+                            viewModel.playback.cycleAspectRatio()
+                        },
                         onOpenAudioTracks = { audioTrackDialogOpen = true },
                         onOpenSubtitles = onOpenSubtitles,
+                        onToggleOrientation = {
+                            viewModel.playback.toggleOrientationMode()
+                            if (settings.playerPrefs.rememberOrientationPreference) {
+                                viewModel.updatePlayerPrefs(
+                                    settings.playerPrefs.copy(preferredOrientation = PlayerOrientationMode.LANDSCAPE)
+                                )
+                            }
+                            interactionNonce++
+                        },
                         onToggleFullscreen = { viewModel.playback.setFullscreen(true) }
                     )
                 }
@@ -613,7 +794,6 @@ fun VideoPlayerScreen(
                             .padding(horizontal = 16.dp, vertical = 14.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        // Video Title & Metadata
                         Column {
                             Text(
                                 text = item.title,
@@ -635,11 +815,13 @@ fun VideoPlayerScreen(
                             )
                         }
 
-                        // Customizable Translucent Glass Action Bar
+                        // Customizable Translucent Glass Action Bar (long-press opens Action Bar customization)
                         GlassPlaybackActionBar(
                             item = item,
                             config = settings.actionBar,
                             ambientPrimary = glowPrimary,
+                            gesturesConfig = settings.gestures,
+                            onLongPressCustomize = onOpenActionBarSettings,
                             onAction = { actionId ->
                                 when (actionId) {
                                     PlaybackActionId.LIKE -> viewModel.toggleLike(item.mediaKey)
@@ -659,12 +841,12 @@ fun VideoPlayerScreen(
                             }
                         )
 
-                        // Quick Controls Strip (Subtitles, Audio, Repeat, Aspect, Speed, Float Over Apps)
+                        // Quick Controls Strip (Subtitles, Audio, Repeat, Aspect, Orientation, Float Over Apps, Speed)
                         GlassSurface(modifier = Modifier.fillMaxWidth()) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                                    .padding(horizontal = 8.dp, vertical = 10.dp),
                                 horizontalArrangement = Arrangement.SpaceEvenly,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -688,7 +870,17 @@ fun VideoPlayerScreen(
                                 GlassIconButton(
                                     icon = Icons.Rounded.AspectRatio,
                                     contentDescription = "Aspect ratio",
-                                    onClick = { viewModel.playback.cycleAspectRatio() }
+                                    onClick = {
+                                        pinchZoomScale = 1f
+                                        viewModel.playback.cycleAspectRatio()
+                                    }
+                                )
+                                GlassIconButton(
+                                    icon = Icons.Rounded.ScreenRotation,
+                                    contentDescription = "Switch to landscape",
+                                    active = playbackState.orientationMode == PlayerOrientationMode.LANDSCAPE,
+                                    onClick = { viewModel.playback.toggleOrientationMode() },
+                                    testTag = "player_quick_orientation_button"
                                 )
                                 GlassIconButton(
                                     icon = Icons.Rounded.PictureInPictureAlt,
@@ -718,7 +910,6 @@ fun VideoPlayerScreen(
                             }
                         }
 
-                        // Up Next Header + Shuffle Toggle
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -762,7 +953,6 @@ fun VideoPlayerScreen(
                             }
                         }
 
-                        // YouTube-Inspired Large Thumbnail Up Next Queue List
                         if (upcomingQueue.isEmpty()) {
                             GlassSurface(modifier = Modifier.fillMaxWidth()) {
                                 Row(
@@ -778,7 +968,7 @@ fun VideoPlayerScreen(
                                         tint = glowPrimary
                                     )
                                     Text(
-                                        text = "Swipe up on the video for portrait fullscreen, or tap Queue to append more local videos.",
+                                        text = "Swipe up on video for Portrait Fullscreen, tap the Rotate icon for Landscape, or long-press screen for temporary 2x speed.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = tokens.textSecondary
                                     )
@@ -976,73 +1166,216 @@ private fun UpNextRecommendationCard(
 
 @Composable
 private fun VideoGestureOverlay(
-    gesturesEnabled: Boolean,
-    doubleTapSeekSec: Int,
+    gesturesConfig: GesturePreferencesConfig,
+    legacySwipeEnabled: Boolean,
+    legacyDoubleTapSec: Int,
+    isControlsLocked: Boolean,
     isFullscreen: Boolean,
-    onTap: () -> Unit,
-    onDoubleTapSeek: (Long) -> Unit,
-    onBrightnessDrag: (Float) -> Unit,
-    onVolumeDrag: (Float) -> Unit,
+    currentPositionMs: Long,
+    durationMs: Long,
+    currentSpeed: Float,
+    onDispatchAction: (GestureAction, GestureRuleConfig, Float) -> Unit,
+    onBrightnessDrag: (Float, Boolean) -> Unit,
+    onVolumeDrag: (Float, Boolean) -> Unit,
+    onScrubSeekPreview: (Long, Int, Boolean) -> Unit,
+    onScrubSeekCommit: (Long) -> Unit,
+    onTempSpeedChange: (Float, String?) -> Unit,
+    onPinchZoom: (Float, Boolean) -> Unit,
     onCenterVerticalDrag: (Float) -> Unit,
-    onCenterVerticalDragEnd: (Float, Float) -> Unit,
+    onCenterVerticalDragEnd: (Float, Float, GestureRuleConfig, GestureRuleConfig) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val latestGestures by rememberUpdatedState(gesturesConfig)
+    val latestLocked by rememberUpdatedState(isControlsLocked)
+    val latestPositionMs by rememberUpdatedState(currentPositionMs)
+    val latestDurationMs by rememberUpdatedState(durationMs)
+    val latestSpeed by rememberUpdatedState(currentSpeed)
+    val latestSwipeLegacy by rememberUpdatedState(legacySwipeEnabled)
+    val latestDoubleTapLegacy by rememberUpdatedState(legacyDoubleTapSec)
+
+    var isMultiAxisDragging by remember { mutableStateOf(false) }
+
     Box(
         modifier = modifier
-            .pointerInput(gesturesEnabled, doubleTapSeekSec) {
+            // Tap + Double Tap (Left/Center/Right) + Long Press Temp Speed Boost
+            .pointerInput(Unit) {
                 detectTapGestures(
-                    onTap = { onTap() },
+                    onTap = {
+                        val tapRule = latestGestures.ruleFor(GestureId.VIDEO_SINGLE_TAP)
+                        if (latestGestures.masterEnabled && tapRule.enabled && !latestLocked) {
+                            onDispatchAction(tapRule.action, tapRule, 0f)
+                        } else {
+                            onDispatchAction(GestureAction.TOGGLE_CONTROLS, tapRule, 0f)
+                        }
+                    },
                     onDoubleTap = { offset ->
-                        if (gesturesEnabled) {
-                            if (offset.x < size.width / 2f) {
-                                onDoubleTapSeek(-doubleTapSeekSec * 1000L)
+                        if (latestLocked) return@detectTapGestures
+                        val w = size.width.coerceAtLeast(1).toFloat()
+                        val nx = offset.x / w
+                        val gestureId = when {
+                            nx < 0.34f -> GestureId.VIDEO_DOUBLE_TAP_LEFT
+                            nx > 0.66f -> GestureId.VIDEO_DOUBLE_TAP_RIGHT
+                            else -> GestureId.VIDEO_DOUBLE_TAP_CENTER
+                        }
+                        val rule = latestGestures.ruleFor(gestureId)
+                        if (latestGestures.masterEnabled && rule.enabled && rule.activationZone.matches(nx)) {
+                            val effectiveRule = if (rule.seekSeconds <= 0) {
+                                rule.copy(seekSeconds = latestDoubleTapLegacy)
+                            } else rule
+                            onDispatchAction(effectiveRule.action, effectiveRule, 0f)
+                        } else if (!latestGestures.masterEnabled && latestSwipeLegacy) {
+                            val sec = latestDoubleTapLegacy
+                            if (nx < 0.5f) {
+                                onDispatchAction(GestureAction.SEEK_BACKWARD, rule.copy(seekSeconds = sec), -1f)
                             } else {
-                                onDoubleTapSeek(doubleTapSeekSec * 1000L)
+                                onDispatchAction(GestureAction.SEEK_FORWARD, rule.copy(seekSeconds = sec), 1f)
+                            }
+                        }
+                    },
+                    onPress = {
+                        if (latestLocked) {
+                            tryAwaitRelease()
+                            return@detectTapGestures
+                        }
+                        val speedRule = latestGestures.ruleFor(GestureId.VIDEO_LONG_PRESS_SPEED)
+                        if (!latestGestures.masterEnabled || !speedRule.enabled || speedRule.action != GestureAction.TEMP_SPEED_BOOST) {
+                            tryAwaitRelease()
+                            return@detectTapGestures
+                        }
+                        val originalSpeed = latestSpeed
+                        var speedBoostApplied = false
+                        coroutineScope {
+                            val boostJob = launch {
+                                delay(speedRule.longPressDelayMs.coerceIn(220L, 1200L))
+                                if (!isMultiAxisDragging) {
+                                    speedBoostApplied = true
+                                    val boost = speedRule.longPressSpeedMultiplier.coerceIn(1.25f, 3.0f)
+                                    onTempSpeedChange(boost, if (speedRule.visualFeedback) "${boost}x Speed" else null)
+                                }
+                            }
+                            try {
+                                tryAwaitRelease()
+                            } finally {
+                                boostJob.cancel()
+                                if (speedBoostApplied) {
+                                    onTempSpeedChange(originalSpeed, if (speedRule.visualFeedback) "${originalSpeed}x Speed" else null)
+                                }
                             }
                         }
                     }
                 )
             }
-            .pointerInput(gesturesEnabled, isFullscreen) {
-                if (!gesturesEnabled) return@pointerInput
-                val velocityTracker = VelocityTracker()
-                var startInCenterZone = false
-                var cumulativeY = 0f
-                var startX = 0f
+            // Horizontal Seek Scrub + Vertical Edge Brightness/Volume + Center Fullscreen Swipe + Pinch Zoom + Two-Finger Tap
+            .pointerInput(isFullscreen) {
+                var activeKind = DetectedGestureKind.NONE
+                var startXFrac = 0.5f
+                var scrubStartMs = 0L
+                var scrubTargetMs = 0L
+                var verticalCumulativeY = 0f
 
-                detectVerticalDragGestures(
-                    onDragStart = { offset ->
-                        velocityTracker.resetTracking()
-                        cumulativeY = 0f
-                        startX = offset.x
-                        val w = size.width.coerceAtLeast(1).toFloat()
-                        startInCenterZone = offset.x in (w * 0.22f)..(w * 0.78f)
-                    },
-                    onVerticalDrag = { change, dragAmount ->
-                        velocityTracker.addPosition(change.uptimeMillis, change.position)
-                        cumulativeY += dragAmount
-                        if (startInCenterZone) {
-                            onCenterVerticalDrag(cumulativeY)
-                        } else {
-                            val h = size.height.coerceAtLeast(1)
-                            val delta = -dragAmount / h.toFloat()
-                            if (startX < size.width / 2f) {
-                                onBrightnessDrag(delta)
-                            } else {
-                                onVolumeDrag(delta)
+                detectMultiAxisAndPinchGestures(
+                    onTwoFingerTap = {
+                        if (!latestLocked && latestGestures.masterEnabled) {
+                            val rule = latestGestures.ruleFor(GestureId.VIDEO_TWO_FINGER_TAP)
+                            if (rule.enabled) {
+                                onDispatchAction(rule.action, rule, 0f)
                             }
                         }
                     },
-                    onDragEnd = {
-                        if (startInCenterZone) {
-                            val velY = velocityTracker.calculateVelocity().y
-                            onCenterVerticalDragEnd(cumulativeY, velY)
+                    onPinch = { zoomFactor ->
+                        if (!latestLocked && latestGestures.masterEnabled) {
+                            val rule = latestGestures.ruleFor(GestureId.VIDEO_PINCH_ZOOM)
+                            if (rule.enabled && rule.action == GestureAction.ZOOM_VIDEO) {
+                                onPinchZoom(zoomFactor, rule.visualFeedback)
+                            }
                         }
                     },
-                    onDragCancel = {
-                        if (startInCenterZone) {
-                            onCenterVerticalDragEnd(0f, 0f)
+                    onGestureStart = { offset, kind ->
+                        isMultiAxisDragging = true
+                        activeKind = kind
+                        val w = size.width.coerceAtLeast(1).toFloat()
+                        startXFrac = (offset.x / w).coerceIn(0f, 1f)
+                        scrubStartMs = latestPositionMs
+                        scrubTargetMs = latestPositionMs
+                        verticalCumulativeY = 0f
+                    },
+                    onHorizontalDrag = { totalDxPx, _ ->
+                        if (latestLocked || !latestGestures.masterEnabled) return@detectMultiAxisAndPinchGestures
+                        val rule = latestGestures.ruleFor(GestureId.VIDEO_HORIZONTAL_SCRUB)
+                        if (rule.enabled && rule.action == GestureAction.SCRUB_SEEK) {
+                            val w = size.width.coerceAtLeast(1).toFloat()
+                            val spanMs = (latestDurationMs.coerceAtLeast(20_000L)).coerceAtMost(120_000L)
+                            val deltaMs = ((totalDxPx / w) * spanMs * rule.sensitivity).toLong()
+                            scrubTargetMs = (scrubStartMs + deltaMs).coerceIn(0L, latestDurationMs)
+                            val deltaSec = ((scrubTargetMs - scrubStartMs) / 1000L).toInt()
+                            onScrubSeekPreview(scrubTargetMs, deltaSec, rule.visualFeedback)
                         }
+                    },
+                    onVerticalDrag = { deltaYPx, totalDyPx ->
+                        if (latestLocked) return@detectMultiAxisAndPinchGestures
+                        verticalCumulativeY = totalDyPx
+                        val h = size.height.coerceAtLeast(1).toFloat()
+                        val normalizedDelta = -deltaYPx / h
+
+                        val leftRule = latestGestures.ruleFor(GestureId.VIDEO_VERTICAL_LEFT_EDGE)
+                        val rightRule = latestGestures.ruleFor(GestureId.VIDEO_VERTICAL_RIGHT_EDGE)
+
+                        when {
+                            startXFrac <= 0.30f && (latestGestures.masterEnabled && leftRule.enabled) -> {
+                                when (leftRule.action) {
+                                    GestureAction.ADJUST_BRIGHTNESS -> onBrightnessDrag(
+                                        normalizedDelta * leftRule.sensitivity,
+                                        leftRule.visualFeedback
+                                    )
+                                    GestureAction.ADJUST_VOLUME -> onVolumeDrag(
+                                        normalizedDelta * leftRule.sensitivity,
+                                        leftRule.visualFeedback
+                                    )
+                                    else -> Unit
+                                }
+                            }
+                            startXFrac >= 0.70f && (latestGestures.masterEnabled && rightRule.enabled) -> {
+                                when (rightRule.action) {
+                                    GestureAction.ADJUST_VOLUME -> onVolumeDrag(
+                                        normalizedDelta * rightRule.sensitivity,
+                                        rightRule.visualFeedback
+                                    )
+                                    GestureAction.ADJUST_BRIGHTNESS -> onBrightnessDrag(
+                                        normalizedDelta * rightRule.sensitivity,
+                                        rightRule.visualFeedback
+                                    )
+                                    else -> Unit
+                                }
+                            }
+                            startXFrac in 0.25f..0.75f -> {
+                                onCenterVerticalDrag(verticalCumulativeY)
+                            }
+                            !latestGestures.masterEnabled && latestSwipeLegacy -> {
+                                if (startXFrac < 0.5f) {
+                                    onBrightnessDrag(normalizedDelta, true)
+                                } else {
+                                    onVolumeDrag(normalizedDelta, true)
+                                }
+                            }
+                        }
+                    },
+                    onGestureEnd = { _, totalDyPx, velocityY ->
+                        isMultiAxisDragging = false
+                        if (!latestLocked) {
+                            if (activeKind == DetectedGestureKind.HORIZONTAL_DRAG && latestGestures.masterEnabled) {
+                                val scrubRule = latestGestures.ruleFor(GestureId.VIDEO_HORIZONTAL_SCRUB)
+                                if (scrubRule.enabled && scrubRule.action == GestureAction.SCRUB_SEEK) {
+                                    onScrubSeekCommit(scrubTargetMs)
+                                }
+                            } else if (activeKind == DetectedGestureKind.VERTICAL_DRAG && startXFrac in 0.25f..0.75f) {
+                                val upRule = latestGestures.ruleFor(GestureId.VIDEO_SWIPE_UP)
+                                val downRule = latestGestures.ruleFor(GestureId.VIDEO_SWIPE_DOWN)
+                                onCenterVerticalDragEnd(totalDyPx, velocityY, upRule, downRule)
+                            } else {
+                                onCenterVerticalDragEnd(0f, 0f, latestGestures.ruleFor(GestureId.VIDEO_SWIPE_UP), latestGestures.ruleFor(GestureId.VIDEO_SWIPE_DOWN))
+                            }
+                        }
+                        activeKind = DetectedGestureKind.NONE
                     }
                 )
             }
@@ -1054,6 +1387,7 @@ private fun PlayerControlsOverlay(
     visible: Boolean,
     isLocked: Boolean,
     isFullscreen: Boolean,
+    orientationMode: PlayerOrientationMode,
     isPlaying: Boolean,
     title: String,
     positionMs: Long,
@@ -1079,6 +1413,7 @@ private fun PlayerControlsOverlay(
     onCycleAspect: () -> Unit,
     onOpenAudioTracks: () -> Unit,
     onOpenSubtitles: () -> Unit,
+    onToggleOrientation: () -> Unit,
     onToggleFullscreen: () -> Unit
 ) {
     AnimatedVisibility(
@@ -1116,7 +1451,7 @@ private fun PlayerControlsOverlay(
                     )
                     .padding(
                         horizontal = 12.dp,
-                        vertical = if (isFullscreen) 24.dp else 10.dp
+                        vertical = if (isFullscreen) 20.dp else 10.dp
                     )
             ) {
                 // Top Bar
@@ -1315,15 +1650,34 @@ private fun PlayerControlsOverlay(
                             }
                         }
 
-                        GlassIconButton(
-                            icon = if (isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
-                            contentDescription = if (isFullscreen) "Exit portrait fullscreen" else "Enter portrait fullscreen",
-                            size = 36.dp,
-                            iconSize = 20.dp,
-                            tint = Color.White,
-                            onClick = onToggleFullscreen,
-                            testTag = "player_fullscreen_button"
-                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            GlassIconButton(
+                                icon = Icons.Rounded.ScreenRotation,
+                                contentDescription = if (orientationMode == PlayerOrientationMode.PORTRAIT) {
+                                    "Switch to Landscape"
+                                } else {
+                                    "Switch to Portrait"
+                                },
+                                active = orientationMode == PlayerOrientationMode.LANDSCAPE,
+                                size = 36.dp,
+                                iconSize = 19.dp,
+                                tint = Color.White,
+                                onClick = onToggleOrientation,
+                                testTag = "player_orientation_button"
+                            )
+                            GlassIconButton(
+                                icon = if (isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+                                contentDescription = if (isFullscreen) "Exit fullscreen" else "Enter portrait fullscreen",
+                                size = 36.dp,
+                                iconSize = 20.dp,
+                                tint = Color.White,
+                                onClick = onToggleFullscreen,
+                                testTag = "player_fullscreen_button"
+                            )
+                        }
                     }
                 }
             }

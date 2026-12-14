@@ -3,6 +3,9 @@ package com.example.ui.components
 import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,6 +15,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -31,19 +35,27 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
@@ -53,12 +65,19 @@ import com.example.ambient.ambientCardGlow
 import com.example.ambient.rememberMediaAmbientPalette
 import com.example.ambient.rememberResolvedAmbientColors
 import com.example.domain.model.AmbientLightingConfig
+import com.example.domain.model.GestureAction
+import com.example.domain.model.GestureId
+import com.example.domain.model.GesturePreferencesConfig
+import com.example.domain.model.GestureRuleConfig
 import com.example.domain.model.LibraryPreferences
 import com.example.domain.model.MediaItemModel
+import com.example.gestures.effectiveSwipeDistancePx
 import com.example.ui.theme.LocalGlassTokens
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 @Composable
 fun VideoMediaCard(
@@ -74,11 +93,16 @@ fun VideoMediaCard(
     onShare: () -> Unit,
     onShowInfo: () -> Unit,
     onHide: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    gesturesConfig: GesturePreferencesConfig = GesturePreferencesConfig(),
+    onGestureFeedback: ((String) -> Unit)? = null
 ) {
     val tokens = LocalGlassTokens.current
     val context = LocalContext.current
+    val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
     var menuExpanded by remember { mutableStateOf(false) }
+    var horizontalVisualOffsetPx by remember { mutableFloatStateOf(0f) }
 
     val extracted = rememberMediaAmbientPalette(item, ambientEngine, tokens.config)
     val (glowPrimary, glowSecondary) = rememberResolvedAmbientColors(extracted, ambientConfig, tokens.config)
@@ -93,9 +117,104 @@ fun VideoMediaCard(
             .build()
     }
 
+    val latestGestures by rememberUpdatedState(gesturesConfig)
+    val latestOnPlay by rememberUpdatedState(onPlay)
+
+    fun dispatchCardAction(action: GestureAction, rule: GestureRuleConfig) {
+        if (action == GestureAction.NONE) return
+        if (rule.hapticFeedback) {
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        }
+        when (action) {
+            GestureAction.TOGGLE_FAVORITE -> {
+                onToggleFavorite()
+                if (rule.showVisualFeedback) onGestureFeedback?.invoke(
+                    if (item.isFavorite) "Removed from Favorites" else "Added to Favorites"
+                )
+            }
+            GestureAction.PLAY_NEXT -> {
+                onPlayNext()
+                if (rule.showVisualFeedback) onGestureFeedback?.invoke("Playing next: ${item.title}")
+            }
+            GestureAction.ADD_TO_QUEUE -> {
+                onAddToQueue()
+                if (rule.showVisualFeedback) onGestureFeedback?.invoke("Added to Queue: ${item.title}")
+            }
+            GestureAction.OPEN_PLAYLIST_PICKER -> onAddToPlaylist()
+            GestureAction.OPEN_CARD_MENU -> menuExpanded = true
+            GestureAction.PLAY_VIDEO_ITEM -> latestOnPlay()
+            GestureAction.OPEN_INFO -> onShowInfo()
+            GestureAction.HIDE_ITEM -> onHide()
+            else -> Unit
+        }
+    }
+
+    val gestureCardModifier = modifier
+        .offset { IntOffset(horizontalVisualOffsetPx.roundToInt(), 0) }
+        .pointerInput(item.mediaKey) {
+            detectTapGestures(
+                onTap = { latestOnPlay() },
+                onDoubleTap = {
+                    val rule = latestGestures.ruleFor(GestureId.LIBRARY_CARD_DOUBLE_TAP)
+                    if (latestGestures.masterEnabled && rule.enabled) {
+                        dispatchCardAction(rule.action, rule)
+                    } else {
+                        onToggleFavorite()
+                    }
+                },
+                onLongPress = {
+                    val rule = latestGestures.ruleFor(GestureId.LIBRARY_CARD_LONG_PRESS)
+                    if (latestGestures.masterEnabled && rule.enabled) {
+                        dispatchCardAction(rule.action, rule)
+                    } else {
+                        menuExpanded = true
+                    }
+                }
+            )
+        }
+        .pointerInput(item.mediaKey) {
+            val touchSlop = viewConfiguration.touchSlop
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                var totalDx = 0f
+                var totalDy = 0f
+                var lockedHorizontal = false
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    if (!change.pressed) break
+                    val delta = change.positionChange()
+                    totalDx += delta.x
+                    totalDy += delta.y
+                    if (!lockedHorizontal) {
+                        if (abs(totalDy) > touchSlop && abs(totalDy) > abs(totalDx)) {
+                            // Vertical LazyColumn scroll takes over cleanly
+                            break
+                        }
+                        if (abs(totalDx) > touchSlop && abs(totalDx) > abs(totalDy) * 1.4f) {
+                            lockedHorizontal = true
+                        }
+                    }
+                    if (lockedHorizontal) {
+                        change.consume()
+                        horizontalVisualOffsetPx = (totalDx * 0.45f).coerceIn(-120f, 120f)
+                    }
+                }
+                if (lockedHorizontal && latestGestures.masterEnabled) {
+                    val rule = latestGestures.ruleFor(
+                        if (totalDx > 0f) GestureId.LIBRARY_CARD_SWIPE_RIGHT else GestureId.LIBRARY_CARD_SWIPE_LEFT
+                    )
+                    if (rule.enabled && abs(totalDx) >= rule.effectiveSwipeDistancePx(density.density)) {
+                        dispatchCardAction(rule.action, rule)
+                    }
+                }
+                horizontalVisualOffsetPx = 0f
+            }
+        }
+
     if (libraryPrefs.compactCards) {
         GlassSurface(
-            modifier = modifier
+            modifier = gestureCardModifier
                 .fillMaxWidth()
                 .testTag("video_card_${item.id}")
                 .ambientCardGlow(
@@ -105,8 +224,7 @@ fun VideoMediaCard(
                     intensity = ambientConfig.intensity,
                     cornerRadius = tokens.cornerRadius
                 ),
-            accentBorderColor = if (cardGlowEnabled) glowPrimary else null,
-            onClick = onPlay
+            accentBorderColor = if (cardGlowEnabled) glowPrimary else null
         ) {
             Row(
                 modifier = Modifier
@@ -180,7 +298,7 @@ fun VideoMediaCard(
         }
     } else {
         GlassSurface(
-            modifier = modifier
+            modifier = gestureCardModifier
                 .fillMaxWidth()
                 .testTag("video_card_${item.id}")
                 .ambientCardGlow(
@@ -190,8 +308,7 @@ fun VideoMediaCard(
                     intensity = ambientConfig.intensity,
                     cornerRadius = tokens.cornerRadius
                 ),
-            accentBorderColor = if (cardGlowEnabled) glowPrimary else null,
-            onClick = onPlay
+            accentBorderColor = if (cardGlowEnabled) glowPrimary else null
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Box(
@@ -215,7 +332,6 @@ fun VideoMediaCard(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
-                    // Subtle bottom gradient scrim for badge legibility
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -236,7 +352,6 @@ fun VideoMediaCard(
                                 .padding(10.dp)
                         )
                     }
-                    // Center glass play emblem
                     Box(
                         modifier = Modifier
                             .align(Alignment.Center)

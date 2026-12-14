@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.domain.model.AmbientLightingConfig
 import com.example.domain.model.AudioModePreferences
+import com.example.domain.model.GesturePreferencesConfig
 import com.example.domain.model.GlassThemeConfig
 import com.example.domain.model.GlassThemePreset
 import com.example.domain.model.LastWatchedMediaSnapshot
@@ -42,6 +43,7 @@ class SettingsRepository(private val context: Context) {
         val AUDIO_MODE_PREFS = stringPreferencesKey("audio_mode_prefs_json")
         val LIBRARY_PREFS = stringPreferencesKey("library_prefs_json")
         val ACTION_BAR = stringPreferencesKey("action_bar_json")
+        val GESTURES = stringPreferencesKey("gestures_json")
         val LAST_WATCHED = stringPreferencesKey("last_watched_json")
         val OPENSUBTITLES_KEY = stringPreferencesKey("opensubtitles_api_key")
         val DRIVE_EMAIL = stringPreferencesKey("drive_account_email")
@@ -58,6 +60,7 @@ class SettingsRepository(private val context: Context) {
             audioModePrefs = decodeOrDefault(prefs[Keys.AUDIO_MODE_PREFS], AudioModePreferences()),
             libraryPrefs = decodeOrDefault(prefs[Keys.LIBRARY_PREFS], LibraryPreferences()),
             actionBar = decodeOrDefault(prefs[Keys.ACTION_BAR], PlaybackActionBarConfig()),
+            gestures = decodeOrDefault(prefs[Keys.GESTURES], GesturePreferencesConfig()),
             openSubtitlesApiKey = prefs[Keys.OPENSUBTITLES_KEY].orEmpty(),
             driveAccountEmail = prefs[Keys.DRIVE_EMAIL].orEmpty()
         )
@@ -109,6 +112,10 @@ class SettingsRepository(private val context: Context) {
         context.luminaDataStore.edit { it[Keys.ACTION_BAR] = json.encodeToString(config) }
     }
 
+    suspend fun updateGestures(config: GesturePreferencesConfig) {
+        context.luminaDataStore.edit { it[Keys.GESTURES] = json.encodeToString(config) }
+    }
+
     suspend fun updateLastWatched(snapshot: LastWatchedMediaSnapshot) {
         context.luminaDataStore.edit { it[Keys.LAST_WATCHED] = json.encodeToString(snapshot) }
     }
@@ -132,6 +139,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.AUDIO_MODE_PREFS] = json.encodeToString(snapshot.audioModePrefs)
             prefs[Keys.LIBRARY_PREFS] = json.encodeToString(snapshot.libraryPrefs)
             prefs[Keys.ACTION_BAR] = json.encodeToString(snapshot.actionBar)
+            prefs[Keys.GESTURES] = json.encodeToString(snapshot.gestures)
             if (snapshot.openSubtitlesApiKey.isNotBlank()) {
                 prefs[Keys.OPENSUBTITLES_KEY] = snapshot.openSubtitlesApiKey
             }

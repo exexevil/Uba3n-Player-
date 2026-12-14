@@ -17,6 +17,7 @@ import com.example.domain.model.AudioArtistGroup
 import com.example.domain.model.AudioModePreferences
 import com.example.domain.model.AudioSection
 import com.example.domain.model.FolderGroup
+import com.example.domain.model.GesturePreferencesConfig
 import com.example.domain.model.GlassThemeConfig
 import com.example.domain.model.GlassThemePreset
 import com.example.domain.model.LastWatchedMediaSnapshot
@@ -27,6 +28,7 @@ import com.example.domain.model.MediaItemModel
 import com.example.domain.model.MediaSortOption
 import com.example.domain.model.MediaType
 import com.example.domain.model.MiniPlayerConfig
+import com.example.domain.model.MiniPlayerSizePreset
 import com.example.domain.model.NavBarConfig
 import com.example.domain.model.OnlineSubtitleResult
 import com.example.domain.model.PlaybackActionBarConfig
@@ -202,6 +204,9 @@ class LuminaViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _showOverlayPermissionDialog = MutableStateFlow(false)
     val showOverlayPermissionDialog: StateFlow<Boolean> = _showOverlayPermissionDialog.asStateFlow()
+
+    private val _showMiniPlayerQuickSettings = MutableStateFlow(false)
+    val showMiniPlayerQuickSettings: StateFlow<Boolean> = _showMiniPlayerQuickSettings.asStateFlow()
 
     private var pendingOverlayAfterPermission = false
 
@@ -718,6 +723,28 @@ class LuminaViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch { settingsRepo.updateMiniPlayer(config) }
     }
 
+    fun updateMiniPlayerBounds(
+        widthDp: Float? = null,
+        heightDp: Float? = null,
+        posXDp: Float? = null,
+        posYDp: Float? = null,
+        commitPresetCustom: Boolean = false
+    ) {
+        val current = settings.value.miniPlayer
+        val updated = current.copy(
+            sizePreset = if (commitPresetCustom) MiniPlayerSizePreset.CUSTOM else current.sizePreset,
+            customWidthDp = widthDp ?: current.customWidthDp,
+            customHeightDp = heightDp ?: current.customHeightDp,
+            savedPosXDp = posXDp ?: current.savedPosXDp,
+            savedPosYDp = posYDp ?: current.savedPosYDp
+        )
+        viewModelScope.launch { settingsRepo.updateMiniPlayer(updated) }
+    }
+
+    fun openMiniPlayerQuickSettings(open: Boolean) {
+        _showMiniPlayerQuickSettings.value = open
+    }
+
     fun updateNavBar(config: NavBarConfig) {
         viewModelScope.launch { settingsRepo.updateNavBar(config) }
     }
@@ -740,6 +767,17 @@ class LuminaViewModel(application: Application) : AndroidViewModel(application) 
 
     fun updateActionBar(config: PlaybackActionBarConfig) {
         viewModelScope.launch { settingsRepo.updateActionBar(config) }
+    }
+
+    fun updateGestures(config: GesturePreferencesConfig) {
+        viewModelScope.launch { settingsRepo.updateGestures(config) }
+    }
+
+    fun resetAllGestures() {
+        viewModelScope.launch {
+            settingsRepo.updateGestures(GesturePreferencesConfig())
+            showMessage("All gestures reset to defaults.")
+        }
     }
 
     fun updateOpenSubtitlesApiKey(apiKey: String) {
@@ -847,6 +885,17 @@ class LuminaViewModel(application: Application) : AndroidViewModel(application) 
                 viewModelScope.launch {
                     settingsRepo.updateMiniPlayer(
                         settings.value.miniPlayer.copy(overlayX = x, overlayY = y)
+                    )
+                }
+            },
+            onSizeChanged = { widthDp, heightDp ->
+                viewModelScope.launch {
+                    settingsRepo.updateMiniPlayer(
+                        settings.value.miniPlayer.copy(
+                            sizePreset = MiniPlayerSizePreset.CUSTOM,
+                            customWidthDp = widthDp,
+                            customHeightDp = heightDp
+                        )
                     )
                 }
             }

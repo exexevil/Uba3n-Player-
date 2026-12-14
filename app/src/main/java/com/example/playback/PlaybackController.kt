@@ -22,6 +22,7 @@ import com.example.data.repository.MediaLibraryRepository
 import com.example.domain.model.LastWatchedMediaSnapshot
 import com.example.domain.model.MediaItemModel
 import com.example.domain.model.MediaType
+import com.example.domain.model.PlayerOrientationMode
 import com.example.domain.model.PlayerPreferences
 import com.example.domain.model.SubtitleOption
 import com.example.domain.model.SubtitleSourceType
@@ -71,6 +72,7 @@ data class PlaybackUiState(
     val displayMode: PlayerDisplayMode = PlayerDisplayMode.HIDDEN,
     val preferAudioModeOnExpand: Boolean = false,
     val isFullscreen: Boolean = false,
+    val orientationMode: PlayerOrientationMode = PlayerOrientationMode.PORTRAIT,
     val isControlsLocked: Boolean = false,
     val aspectRatio: VideoAspectRatioMode = VideoAspectRatioMode.FIT,
     val audioTracks: List<AudioTrackOption> = emptyList(),
@@ -226,6 +228,12 @@ class PlaybackController(
             0L
         }
 
+        val initialOrientation = if (playerPrefs.rememberOrientationPreference) {
+            playerPrefs.preferredOrientation
+        } else {
+            PlayerOrientationMode.PORTRAIT
+        }
+
         _state.update {
             it.copy(
                 currentItem = selected,
@@ -236,6 +244,7 @@ class PlaybackController(
                 preferAudioModeOnExpand = openAsAudioMode,
                 isControlsLocked = false,
                 isFullscreen = false,
+                orientationMode = initialOrientation,
                 errorMessage = null,
                 durationMs = selected.durationMs,
                 videoWidth = selected.width,
@@ -510,7 +519,8 @@ class PlaybackController(
                 currentPositionMs = 0L,
                 durationMs = 0L,
                 displayMode = PlayerDisplayMode.HIDDEN,
-                isFullscreen = false
+                isFullscreen = false,
+                orientationMode = PlayerOrientationMode.PORTRAIT
             )
         }
     }
@@ -565,6 +575,21 @@ class PlaybackController(
 
     fun setFullscreen(fullscreen: Boolean) {
         _state.update { it.copy(isFullscreen = fullscreen) }
+    }
+
+    fun setOrientationMode(mode: PlayerOrientationMode) {
+        _state.update { it.copy(orientationMode = mode) }
+    }
+
+    fun toggleOrientationMode() {
+        _state.update {
+            val next = if (it.orientationMode == PlayerOrientationMode.PORTRAIT) {
+                PlayerOrientationMode.LANDSCAPE
+            } else {
+                PlayerOrientationMode.PORTRAIT
+            }
+            it.copy(orientationMode = next)
+        }
     }
 
     fun toggleControlsLocked() {

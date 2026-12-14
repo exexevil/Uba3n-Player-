@@ -10,6 +10,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -55,15 +56,22 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.domain.model.GestureAction
+import com.example.domain.model.GestureId
+import com.example.domain.model.GesturePreferencesConfig
 import com.example.domain.model.NavBarConfig
 import com.example.domain.model.NavBarStyle
 import com.example.domain.model.NavIndicatorStyle
+import com.example.gestures.effectiveSwipeDistancePx
 import com.example.ui.theme.LocalGlassTokens
+import kotlin.math.abs
 
 enum class LuminaTab(
     val routeKey: String,
@@ -85,9 +93,11 @@ fun FloatingGlassNavBar(
     navConfig: NavBarConfig,
     ambientPrimary: Color,
     ambientSecondary: Color,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    gesturesConfig: GesturePreferencesConfig = GesturePreferencesConfig()
 ) {
     val tokens = LocalGlassTokens.current
+    val density = LocalDensity.current
     val horizontalPad = when (navConfig.style) {
         NavBarStyle.FLOATING_PILL -> 14.dp
         NavBarStyle.DOCKED_GLASS -> 0.dp
@@ -134,6 +144,31 @@ fun FloatingGlassNavBar(
                 .fillMaxWidth()
                 .shadow(16.dp, shape, clip = false)
                 .clip(shape)
+                .pointerInput(selectedTab, gesturesConfig) {
+                    val rule = gesturesConfig.ruleFor(GestureId.NAV_BAR_SWIPE_TABS)
+                    if (gesturesConfig.masterEnabled && rule.enabled && rule.action == GestureAction.SWITCH_NEXT_TAB) {
+                        var totalDx = 0f
+                        detectHorizontalDragGestures(
+                            onDragStart = { totalDx = 0f },
+                            onHorizontalDrag = { change, dragAmount ->
+                                change.consume()
+                                totalDx += dragAmount
+                            },
+                            onDragEnd = {
+                                if (abs(totalDx) >= rule.effectiveSwipeDistancePx(density.density)) {
+                                    val tabs = LuminaTab.entries
+                                    val idx = tabs.indexOf(selectedTab)
+                                    val nextIdx = if (totalDx < 0f) {
+                                        (idx + 1) % tabs.size
+                                    } else {
+                                        (idx - 1 + tabs.size) % tabs.size
+                                    }
+                                    onSelectTab(tabs[nextIdx])
+                                }
+                            }
+                        )
+                    }
+                }
         ) {
             // Subtle frosted ambient sheen behind the bar
             val blurMod = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && navConfig.blurIntensity > 4f) {

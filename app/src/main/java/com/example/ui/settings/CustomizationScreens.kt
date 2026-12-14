@@ -1,8 +1,10 @@
 package com.example.ui.settings
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -54,10 +56,10 @@ import com.example.domain.model.GlassThemePreset
 import com.example.domain.model.IconAppearance
 import com.example.domain.model.MediaItemModel
 import com.example.domain.model.MediaType
+import com.example.domain.model.MiniPlayerAlignment
 import com.example.domain.model.MiniPlayerAnimationStyle
-import com.example.domain.model.MiniPlayerLayoutMode
-import com.example.domain.model.MiniPlayerPosition
 import com.example.domain.model.MiniPlayerProgressStyle
+import com.example.domain.model.MiniPlayerSizePreset
 import com.example.domain.model.NavBarStyle
 import com.example.domain.model.NavIndicatorStyle
 import com.example.domain.model.PlaybackActionBarConfig
@@ -415,10 +417,12 @@ fun MiniPlayerCustomizationScreen(
             type = MediaType.VIDEO,
             title = "Lumina Ambient Preview",
             displayName = "preview.mp4",
-            artist = "Live Customization",
+            artist = "Drag or resize corners",
             durationMs = 180_000L
         )
     }
+
+    var previewPlaying by remember { mutableStateOf(true) }
 
     Column(
         modifier = Modifier
@@ -428,30 +432,226 @@ fun MiniPlayerCustomizationScreen(
             .padding(bottom = bottomContentPadding + 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("Live Mini-Player Preview", style = MaterialTheme.typography.titleSmall, color = tokens.textPrimary)
-        FloatingMiniPlayer(
-            item = sampleItem,
-            isPlaying = true,
-            positionMs = 74_000L,
-            durationMs = 180_000L,
-            config = m,
-            ambientConfig = settings.ambient,
-            ambientEngine = viewModel.ambientEngine,
-            onExpand = {},
-            onTogglePlayPause = {},
-            onClose = {},
-            onPrevious = {},
-            onNext = {},
-            onFloatOverApps = {}
+        Text(
+            text = "Interactive Live Mini-Player Preview (Drag, Resize Corners, Wait 1.3s to Auto-Hide)",
+            style = MaterialTheme.typography.titleSmall,
+            color = tokens.textPrimary
         )
 
-        // Cross-App Floating Overlay Controls
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(252.dp)
+                .clip(RoundedCornerShape(22.dp))
+                .background(Color(0xFF070B16))
+                .border(1.dp, tokens.primaryAccent.copy(alpha = 0.35f), RoundedCornerShape(22.dp))
+        ) {
+            val boxW = maxWidth.value
+            val boxH = maxHeight.value
+            FloatingMiniPlayer(
+                item = sampleItem,
+                player = null,
+                isPlaying = previewPlaying,
+                positionMs = 74_000L,
+                durationMs = 180_000L,
+                config = m,
+                ambientConfig = settings.ambient,
+                ambientEngine = viewModel.ambientEngine,
+                gesturesConfig = settings.gestures,
+                availableWidthDp = boxW,
+                availableHeightDp = boxH,
+                topSafeDp = 4f,
+                bottomSafeDp = 4f,
+                onExpand = {},
+                onTogglePlayPause = { previewPlaying = !previewPlaying },
+                onClose = {},
+                onPrevious = {},
+                onNext = {},
+                onFloatOverApps = {},
+                onBoundsCommit = { wDp, hDp, xDp, yDp, commitCustom ->
+                    viewModel.updateMiniPlayerBounds(
+                        widthDp = wDp,
+                        heightDp = hDp,
+                        posXDp = xDp,
+                        posYDp = yDp,
+                        commitPresetCustom = commitCustom
+                    )
+                }
+            )
+        }
+
+        // Auto-Hide Controls (Default strictly 1300 ms)
         GlassSurface(modifier = Modifier.fillMaxWidth(), strong = true) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Auto-Hide Controls (Default 1.3s)", style = MaterialTheme.typography.titleSmall, color = tokens.textPrimary)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Auto-Hide Mini Controls", color = tokens.textPrimary)
+                        Text("Smoothly fade out buttons & resize handle visuals when idle", style = MaterialTheme.typography.bodySmall, color = tokens.textSecondary)
+                    }
+                    Switch(
+                        checked = m.autoHideControlsEnabled,
+                        onCheckedChange = { viewModel.updateMiniPlayer(m.copy(autoHideControlsEnabled = it)) }
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "Delay: ${m.resolvedAutoHideDelayMs()} ms (${"%.1f".format(m.resolvedAutoHideDelayMs() / 1000f)}s)",
+                        color = tokens.textPrimary
+                    )
+                    GlassChip(
+                        label = "Reset 1.3s",
+                        selected = m.autoHideDelayMs == 1300L,
+                        onClick = { viewModel.updateMiniPlayer(m.copy(autoHideDelayMs = 1300L)) },
+                        testTag = "reset_mini_autohide_1300"
+                    )
+                }
+                Slider(
+                    value = m.resolvedAutoHideDelayMs().toFloat(),
+                    onValueChange = {
+                        val snapped = ((it / 100f).toInt() * 100L).coerceIn(500L, 5000L)
+                        viewModel.updateMiniPlayer(m.copy(autoHideDelayMs = snapped))
+                    },
+                    valueRange = 500f..5000f
+                )
+
+                Text("Fade Duration: ${m.controlsAnimationDurationMs} ms", color = tokens.textPrimary)
+                Slider(
+                    value = m.controlsAnimationDurationMs.toFloat(),
+                    onValueChange = { viewModel.updateMiniPlayer(m.copy(controlsAnimationDurationMs = it.toInt().coerceIn(80, 600))) },
+                    valueRange = 80f..600f
+                )
+            }
+        }
+
+        SettingsToggleCard("Controls Fade-In Animation", "Animate controls smoothly when revealed by tap", m.controlsFadeInEnabled) {
+            viewModel.updateMiniPlayer(m.copy(controlsFadeInEnabled = it))
+        }
+        SettingsToggleCard("Controls Fade-Out Animation", "Animate controls smoothly when auto-hiding", m.controlsFadeOutEnabled) {
+            viewModel.updateMiniPlayer(m.copy(controlsFadeOutEnabled = it))
+        }
+
+        // Size Presets & Free Dimensions
+        GlassSurface(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Floating Video Size & Resize Bounds", style = MaterialTheme.typography.titleSmall, color = tokens.textPrimary)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MiniPlayerSizePreset.entries.forEach { preset ->
+                        GlassChip(
+                            label = preset.displayName,
+                            selected = m.sizePreset == preset,
+                            onClick = {
+                                viewModel.updateMiniPlayer(
+                                    m.copy(
+                                        sizePreset = preset,
+                                        customWidthDp = if (preset == MiniPlayerSizePreset.CUSTOM) m.customWidthDp else preset.widthDp,
+                                        customHeightDp = if (preset == MiniPlayerSizePreset.CUSTOM) m.customHeightDp else preset.heightDp
+                                    )
+                                )
+                            }
+                        )
+                    }
+                }
+
+                Text("Custom Width: ${m.customWidthDp.toInt()} dp", color = tokens.textPrimary)
+                Slider(
+                    value = m.customWidthDp.coerceIn(m.minWidthDp, m.maxWidthDp),
+                    onValueChange = { viewModel.updateMiniPlayer(m.copy(sizePreset = MiniPlayerSizePreset.CUSTOM, customWidthDp = it)) },
+                    valueRange = m.minWidthDp.coerceAtLeast(120f)..m.maxWidthDp.coerceAtLeast(220f)
+                )
+
+                Text("Custom Height: ${m.customHeightDp.toInt()} dp", color = tokens.textPrimary)
+                Slider(
+                    value = m.customHeightDp.coerceIn(m.minHeightDp, m.maxHeightDp),
+                    onValueChange = { viewModel.updateMiniPlayer(m.copy(sizePreset = MiniPlayerSizePreset.CUSTOM, customHeightDp = it)) },
+                    valueRange = m.minHeightDp.coerceAtLeast(80f)..m.maxHeightDp.coerceAtLeast(180f)
+                )
+
+                Text("Minimum / Maximum Width: ${m.minWidthDp.toInt()}..${m.maxWidthDp.toInt()} dp", color = tokens.textPrimary)
+                Slider(
+                    value = m.maxWidthDp,
+                    onValueChange = { viewModel.updateMiniPlayer(m.copy(maxWidthDp = it.coerceAtLeast(m.minWidthDp + 40f))) },
+                    valueRange = 220f..420f
+                )
+
+                Text("Resize Handle Touch Size: ${m.resizeHandleSizeDp.toInt()} dp", color = tokens.textPrimary)
+                Slider(
+                    value = m.resizeHandleSizeDp,
+                    onValueChange = { viewModel.updateMiniPlayer(m.copy(resizeHandleSizeDp = it)) },
+                    valueRange = 18f..40f
+                )
+            }
+        }
+
+        SettingsToggleCard("Lock Video Aspect Ratio", "Preserve 16:9 proportions while drag-resizing corners", m.aspectRatioLocked) {
+            viewModel.updateMiniPlayer(m.copy(aspectRatioLocked = it))
+        }
+
+        // Position & Edge Snapping
+        GlassSurface(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Floating Position & Edge Snapping", style = MaterialTheme.typography.titleSmall, color = tokens.textPrimary)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MiniPlayerAlignment.entries.forEach { align ->
+                        GlassChip(
+                            label = align.displayName,
+                            selected = m.alignmentPreset == align,
+                            onClick = { viewModel.updateMiniPlayer(m.copy(alignmentPreset = align, savedPosXDp = -1f, savedPosYDp = -1f)) }
+                        )
+                    }
+                }
+                Text("Safe Edge Margin: ${m.edgeMarginDp.toInt()} dp", color = tokens.textPrimary)
+                Slider(
+                    value = m.edgeMarginDp,
+                    onValueChange = { viewModel.updateMiniPlayer(m.copy(edgeMarginDp = it)) },
+                    valueRange = 4f..32f
+                )
+                OutlinedButton(
+                    onClick = {
+                        viewModel.updateMiniPlayer(
+                            m.copy(
+                                savedPosXDp = -1f,
+                                savedPosYDp = -1f,
+                                alignmentPreset = MiniPlayerAlignment.BOTTOM_RIGHT
+                            )
+                        )
+                        viewModel.showMessage("Floating position reset to Bottom Right.")
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Rounded.RestartAlt, contentDescription = null)
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Reset Saved Position")
+                }
+            }
+        }
+
+        SettingsToggleCard("Allow Free Drag Positioning", "Move the video mini-player anywhere inside safe bounds", m.freePositionEnabled) {
+            viewModel.updateMiniPlayer(m.copy(freePositionEnabled = it))
+        }
+        SettingsToggleCard("Snap to Horizontal Edge", "Automatically snap to left/right edge after drag release", m.edgeSnapEnabled) {
+            viewModel.updateMiniPlayer(m.copy(edgeSnapEnabled = it))
+        }
+        SettingsToggleCard("Remember Last Position", "Restore your dragged coordinates on next minimize", m.rememberLastPosition) {
+            viewModel.updateMiniPlayer(m.copy(rememberLastPosition = it))
+        }
+
+        // Cross-App Floating Overlay Controls
+        GlassSurface(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Floating Over Other Apps", style = MaterialTheme.typography.titleSmall, color = tokens.textPrimary)
                 Text(
                     text = if (hasOverlayPerm) {
-                        "Overlay permission is granted. Lumina can float a draggable mini video window above other apps."
+                        "Overlay permission is granted. Lumina can float a resizable mini video window above other apps."
                     } else {
                         "Requires Android \"Display over other apps\" permission. Native PiP remains available even if denied."
                     },
@@ -481,17 +681,9 @@ fun MiniPlayerCustomizationScreen(
             }
         }
 
+        // Visual Styling
         GlassSurface(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Width: ${(m.widthFraction * 100).toInt()}%", color = tokens.textPrimary)
-                Slider(value = m.widthFraction, onValueChange = { viewModel.updateMiniPlayer(m.copy(widthFraction = it)) }, valueRange = 0.68f..1.0f)
-
-                Text("Height: ${m.heightDp.toInt()} dp", color = tokens.textPrimary)
-                Slider(value = m.heightDp, onValueChange = { viewModel.updateMiniPlayer(m.copy(heightDp = it)) }, valueRange = 54f..92f)
-
-                Text("Size Scale: ${String.format("%.2f", m.sizeScale)}x", color = tokens.textPrimary)
-                Slider(value = m.sizeScale, onValueChange = { viewModel.updateMiniPlayer(m.copy(sizeScale = it)) }, valueRange = 0.85f..1.15f)
-
                 Text("Corner Radius: ${m.cornerRadiusDp.toInt()} dp", color = tokens.textPrimary)
                 Slider(value = m.cornerRadiusDp, onValueChange = { viewModel.updateMiniPlayer(m.copy(cornerRadiusDp = it)) }, valueRange = 8f..32f)
 
@@ -504,27 +696,16 @@ fun MiniPlayerCustomizationScreen(
                 Text("Border Thickness: ${String.format("%.1f", m.borderThicknessDp)} dp", color = tokens.textPrimary)
                 Slider(value = m.borderThicknessDp, onValueChange = { viewModel.updateMiniPlayer(m.copy(borderThicknessDp = it)) }, valueRange = 0.5f..3.0f)
 
+                Text("Shadow Intensity: ${(m.shadowIntensity * 100).toInt()}%", color = tokens.textPrimary)
+                Slider(value = m.shadowIntensity, onValueChange = { viewModel.updateMiniPlayer(m.copy(shadowIntensity = it)) }, valueRange = 0.1f..1.0f)
+
                 Text("Ambient Glow Intensity: ${(m.ambientGlowIntensity * 100).toInt()}%", color = tokens.textPrimary)
                 Slider(value = m.ambientGlowIntensity, onValueChange = { viewModel.updateMiniPlayer(m.copy(ambientGlowIntensity = it)) }, valueRange = 0.1f..1.35f)
-
-                Text("Layout Mode", color = tokens.textPrimary)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MiniPlayerLayoutMode.entries.forEach { mode ->
-                        GlassChip(label = mode.displayName, selected = m.layoutMode == mode, onClick = { viewModel.updateMiniPlayer(m.copy(layoutMode = mode)) })
-                    }
-                }
 
                 Text("Progress Bar Style", color = tokens.textPrimary)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     MiniPlayerProgressStyle.entries.forEach { ps ->
                         GlassChip(label = ps.displayName, selected = m.progressStyle == ps, onClick = { viewModel.updateMiniPlayer(m.copy(progressStyle = ps)) })
-                    }
-                }
-
-                Text("Dock Position", color = tokens.textPrimary)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MiniPlayerPosition.entries.forEach { pos ->
-                        GlassChip(label = pos.displayName, selected = m.position == pos, onClick = { viewModel.updateMiniPlayer(m.copy(position = pos)) })
                     }
                 }
 
@@ -540,19 +721,32 @@ fun MiniPlayerCustomizationScreen(
                     selectedArgb = m.borderColorArgb,
                     onSelect = { viewModel.updateMiniPlayer(m.copy(borderColorArgb = it, useAmbientBorder = false)) }
                 )
+
+                if (!m.useDynamicAmbientGlow) {
+                    ColorSwatchPickerRow(
+                        label = "Custom Ambient Glow Primary",
+                        selectedArgb = m.ambientGlowPrimaryArgb,
+                        onSelect = { viewModel.updateMiniPlayer(m.copy(ambientGlowPrimaryArgb = it)) }
+                    )
+                    ColorSwatchPickerRow(
+                        label = "Custom Ambient Glow Secondary",
+                        selectedArgb = m.ambientGlowSecondaryArgb,
+                        onSelect = { viewModel.updateMiniPlayer(m.copy(ambientGlowSecondaryArgb = it)) }
+                    )
+                }
             }
         }
 
-        SettingsToggleCard("Show Thumbnail", "Display video/album art in mini-player", m.showThumbnail) {
-            viewModel.updateMiniPlayer(m.copy(showThumbnail = it))
+        SettingsToggleCard("Dynamic Ambient Glow Colors", "Extract glow palette from active playing video", m.useDynamicAmbientGlow) {
+            viewModel.updateMiniPlayer(m.copy(useDynamicAmbientGlow = it))
         }
-        SettingsToggleCard("Mini-Player Ambient Glow", "Tint mini-player glow from active media colors", m.ambientLighting) {
+        SettingsToggleCard("Mini-Player Ambient Glow", "Enable ambient lighting halo around the mini window", m.ambientLighting) {
             viewModel.updateMiniPlayer(m.copy(ambientLighting = it))
         }
         SettingsToggleCard("Sync Border With Ambient Color", "Use dominant video color on border edge", m.useAmbientBorder) {
             viewModel.updateMiniPlayer(m.copy(useAmbientBorder = it))
         }
-        SettingsToggleCard("Show Progress Indicator", "Toggle playback progress bar visibility", m.showProgressIndicator) {
+        SettingsToggleCard("Show Progress Indicator", "Keep minimal progress bar visible even when controls hide", m.showProgressIndicator) {
             viewModel.updateMiniPlayer(m.copy(showProgressIndicator = it))
         }
         SettingsToggleCard("Show Play/Pause Button", "Toggle quick play/pause control", m.showPlayPause) {
@@ -561,7 +755,7 @@ fun MiniPlayerCustomizationScreen(
         SettingsToggleCard("Show Next / Previous Buttons", "Quick skip controls inside mini-player", m.showNextPrev) {
             viewModel.updateMiniPlayer(m.copy(showNextPrev = it))
         }
-        SettingsToggleCard("Show Expand Button", "Toggle expand chevron icon", m.showExpand) {
+        SettingsToggleCard("Show Expand Button", "Toggle expand icon", m.showExpand) {
             viewModel.updateMiniPlayer(m.copy(showExpand = it))
         }
         SettingsToggleCard("Show Close Button", "Toggle dismiss/stop button", m.showClose) {
