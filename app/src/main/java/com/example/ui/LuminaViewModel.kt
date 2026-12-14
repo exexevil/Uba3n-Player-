@@ -19,6 +19,7 @@ import com.example.domain.model.AudioSection
 import com.example.domain.model.FolderGroup
 import com.example.domain.model.GlassThemeConfig
 import com.example.domain.model.GlassThemePreset
+import com.example.domain.model.LastWatchedMediaSnapshot
 import com.example.domain.model.LibraryFilter
 import com.example.domain.model.LibraryPreferences
 import com.example.domain.model.LuminaSettingsSnapshot
@@ -28,14 +29,17 @@ import com.example.domain.model.MediaType
 import com.example.domain.model.MiniPlayerConfig
 import com.example.domain.model.NavBarConfig
 import com.example.domain.model.OnlineSubtitleResult
+import com.example.domain.model.PlaybackActionBarConfig
 import com.example.domain.model.PlayerPreferences
 import com.example.domain.model.PlaylistWithItems
 import com.example.domain.model.SubtitleCue
 import com.example.domain.model.SubtitleOption
 import com.example.domain.model.SubtitleSourceType
 import com.example.domain.model.SubtitleStyleConfig
+import com.example.playback.CrossAppOverlayManager
 import com.example.playback.PlaybackController
 import com.example.playback.PlaybackUiState
+import com.example.playback.PlayerDisplayMode
 import com.example.subtitles.OnlineSubtitleSearchResult
 import com.example.ui.components.LuminaTab
 import kotlinx.coroutines.FlowPreview
@@ -48,6 +52,54 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+data class ContinueWatchingCandidate(
+    val item: MediaItemModel,
+    val positionMs: Long,
+    val durationMs: Long
+) {
+    val progressFraction: Float
+        get() = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+}
+
+object ContinueWatchingResolver {
+    fun resolve(
+        videos: List<MediaItemModel>,
+        lastWatched: LastWatchedMediaSnapshot?,
+        dismissedInSession: Boolean,
+        isAccessible: (MediaItemModel) -> Boolean
+    ): ContinueWatchingCandidate? {
+        if (dismissedInSession || videos.isEmpty()) return null
+        val visible = videos.filter { !it.isHidden && it.type == MediaType.VIDEO }
+
+        if (lastWatched != null && lastWatched.mediaKey.isNotBlank()) {
+            val match = visible.firstOrNull { it.mediaKey == lastWatched.mediaKey }
+            if (match != null && isAccessible(match)) {
+                val pos = maxOf(match.playbackPositionMs, lastWatched.positionMs)
+                val dur = match.durationMs.takeIf { it > 0L } ?: lastWatched.durationMs
+                if (isResumable(pos, dur)) {
+                    return ContinueWatchingCandidate(match, pos, dur)
+                }
+            }
+        }
+
+        val fallback = visible
+            .filter { item ->
+                isAccessible(item) && isResumable(item.playbackPositionMs, item.durationMs)
+            }
+            .sortedByDescending { it.lastPlayedAt }
+            .firstOrNull()
+
+        return fallback?.let {
+            ContinueWatchingCandidate(it, it.playbackPositionMs, it.durationMs)
+        }
+    }
+
+    private fun isResumable(positionMs: Long, durationMs: Long): Boolean {
+        if (positionMs <= 1500L) return false
+        return durationMs <= 0L || positionMs < durationMs - 4000L
+    }
+}
 
 data class SubtitleUiState(
     val availableLocalAndDownloaded: List<SubtitleOption> = emptyList(),
@@ -83,6 +135,7 @@ class LuminaViewModel(application: Application) : AndroidViewModel(application) 
     val settingsRepo = app.settingsRepository
     val playback: PlaybackController = app.playbackController
     val ambientEngine: AmbientColorEngine = app.ambientColorEngine
+    val overlayManager = CrossAppOverlayManager(app)
     private val subtitleRepo = app.subtitleRepository
     private val backupManager = app.backupManager
     private val driveClient = app.googleDriveClient
@@ -129,6 +182,28 @@ class LuminaViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _infoDialogTarget = MutableStateFlow<MediaItemModel?>(null)
     val infoDialogTarget: StateFlow<MediaItemModel?> = _infoDialogTarget.asStateFlow()
+
+    private val _continueWatchingDismissedInSession = MutableStateFlow(false)
+    val continueWatchingCandidate: StateFlow<ContinueWatchingCandidate?> = combine(
+        allVideos,
+        settingsRepo.lastWatchedFlow,
+        _continueWatchingDismissedInSession
+    ) { videos, snapshot, dismissed ->
+        ContinueWatchingResolver.resolve(
+            videos = videos,
+            lastWatched = snapshot,
+            dismissedInSession = dismissed,
+            isAccessible = { item -> libraryRepo.isMediaAccessible(item) }
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    private val _hasOverlayPermission = MutableStateFlow(overlayManager.canDrawOverlays())
+    val hasOverlayPermission: StateFlow<Boolean> = _hasOverlayPermission.asStateFlow()
+
+    private val _showOverlayPermissionDialog = MutableStateFlow(false)
+    val showOverlayPermissionDialog: StateFlow<Boolean> = _showOverlayPermissionDialog.asStateFlow()
+
+    private var pendingOverlayAfterPermission = false
 
     val filteredVideos: StateFlow<List<MediaItemModel>> = combine(
         allVideos,
@@ -276,6 +351,9 @@ class LuminaViewModel(application: Application) : AndroidViewModel(application) 
                     lastLoadedSubtitleMediaKey = null
                     _subtitleState.value = SubtitleUiState()
                 }
+                if (overlayManager.isShowing) {
+                    overlayManager.updateContent(playback.playerOrNull, item, pb.isPlaying)
+                }
             }
         }
 
@@ -326,6 +404,7 @@ class LuminaViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun playVideo(item: MediaItemModel, pool: List<MediaItemModel> = filteredVideos.value) {
+        _continueWatchingDismissedInSession.value = true
         val eligible = pool.ifEmpty { allVideos.value }
         playback.playFromLibrary(
             selected = item,
@@ -333,6 +412,34 @@ class LuminaViewModel(application: Application) : AndroidViewModel(application) 
             smartShuffle = settings.value.playerPrefs.smartShuffleEnabled,
             openAsAudioMode = false
         )
+    }
+
+    fun playRecommendation(item: MediaItemModel) {
+        _continueWatchingDismissedInSession.value = true
+        val pool = filteredVideos.value.ifEmpty { allVideos.value }
+        playback.playRecommendation(item, pool)
+    }
+
+    fun resumeContinueWatching() {
+        val candidate = continueWatchingCandidate.value ?: return
+        _continueWatchingDismissedInSession.value = true
+        if (!libraryRepo.isMediaAccessible(candidate.item)) {
+            showMessage("Previously watched video is no longer available on device.")
+            refreshLibrary()
+            return
+        }
+        val pool = filteredVideos.value.ifEmpty { allVideos.value }
+        playback.playFromLibrary(
+            selected = candidate.item,
+            eligiblePool = pool,
+            smartShuffle = settings.value.playerPrefs.smartShuffleEnabled,
+            openAsAudioMode = false,
+            overrideStartPositionMs = candidate.positionMs
+        )
+    }
+
+    fun dismissContinueWatchingForSession() {
+        _continueWatchingDismissedInSession.value = true
     }
 
     fun playAudio(item: MediaItemModel, pool: List<MediaItemModel> = filteredAudio.value) {
@@ -631,11 +738,119 @@ class LuminaViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch { settingsRepo.updateLibraryPrefs(config) }
     }
 
+    fun updateActionBar(config: PlaybackActionBarConfig) {
+        viewModelScope.launch { settingsRepo.updateActionBar(config) }
+    }
+
     fun updateOpenSubtitlesApiKey(apiKey: String) {
         viewModelScope.launch {
             settingsRepo.updateOpenSubtitlesApiKey(apiKey)
             showMessage("OpenSubtitles API key saved.")
         }
+    }
+
+    // --- Cross-App Floating Overlay ---
+    fun refreshOverlayPermission() {
+        _hasOverlayPermission.value = overlayManager.canDrawOverlays()
+    }
+
+    fun setCrossAppOverlayEnabled(enabled: Boolean) {
+        if (enabled && !overlayManager.canDrawOverlays()) {
+            pendingOverlayAfterPermission = true
+            _showOverlayPermissionDialog.value = true
+            return
+        }
+        viewModelScope.launch {
+            settingsRepo.updateMiniPlayer(settings.value.miniPlayer.copy(crossAppOverlayEnabled = enabled))
+        }
+        if (!enabled) {
+            overlayManager.hideOverlay()
+        }
+    }
+
+    fun requestCrossAppFloatingOverlay() {
+        refreshOverlayPermission()
+        if (!overlayManager.canDrawOverlays()) {
+            pendingOverlayAfterPermission = true
+            _showOverlayPermissionDialog.value = true
+            return
+        }
+        val pb = playbackState.value
+        if (pb.currentItem == null) {
+            showMessage("Start playing a video or audio track first.")
+            return
+        }
+        viewModelScope.launch {
+            settingsRepo.updateMiniPlayer(settings.value.miniPlayer.copy(crossAppOverlayEnabled = true))
+        }
+        playback.minimizeToMiniPlayer()
+        showOverlayForCurrent()
+    }
+
+    fun dismissOverlayPermissionDialog(grantedNavigationStarted: Boolean) {
+        _showOverlayPermissionDialog.value = false
+        if (!grantedNavigationStarted) {
+            pendingOverlayAfterPermission = false
+        }
+    }
+
+    fun onAppResumed() {
+        val canDraw = overlayManager.canDrawOverlays()
+        _hasOverlayPermission.value = canDraw
+        if (overlayManager.isShowing) {
+            overlayManager.hideOverlay()
+        }
+        if (pendingOverlayAfterPermission) {
+            pendingOverlayAfterPermission = false
+            if (canDraw) {
+                viewModelScope.launch {
+                    settingsRepo.updateMiniPlayer(settings.value.miniPlayer.copy(crossAppOverlayEnabled = true))
+                }
+                showMessage("Floating over other apps enabled!")
+            } else {
+                viewModelScope.launch {
+                    settingsRepo.updateMiniPlayer(settings.value.miniPlayer.copy(crossAppOverlayEnabled = false))
+                }
+                showMessage("Overlay permission not granted. Using in-app mini-player.")
+            }
+        }
+    }
+
+    fun onAppBackgrounded() {
+        val pb = playbackState.value
+        val cfg = settings.value.miniPlayer
+        if (cfg.crossAppOverlayEnabled &&
+            overlayManager.canDrawOverlays() &&
+            pb.currentItem != null &&
+            pb.displayMode != PlayerDisplayMode.HIDDEN &&
+            (pb.isPlaying || pb.displayMode == PlayerDisplayMode.FULL_VIDEO || pb.displayMode == PlayerDisplayMode.MINI_PLAYER)
+        ) {
+            showOverlayForCurrent()
+        }
+    }
+
+    private fun showOverlayForCurrent() {
+        val pb = playbackState.value
+        val item = pb.currentItem ?: return
+        val cfg = settings.value.miniPlayer
+        val isAudio = pb.preferAudioModeOnExpand || pb.displayMode == PlayerDisplayMode.AUDIO_MODE || item.type == MediaType.AUDIO
+        overlayManager.showOrUpdateOverlay(
+            player = playback.playerOrNull,
+            item = item,
+            isAudioMode = isAudio,
+            isPlaying = pb.isPlaying,
+            config = cfg,
+            onTogglePlayPause = { playback.togglePlayPause() },
+            onExpandToApp = { playback.expandFromMiniPlayer() },
+            onCloseOverlay = { playback.closeMiniPlayer() },
+            onPositionChanged = { x, y ->
+                viewModelScope.launch {
+                    settingsRepo.updateMiniPlayer(
+                        settings.value.miniPlayer.copy(overlayX = x, overlayY = y)
+                    )
+                }
+            }
+        )
     }
 
     // --- Backup & Restore ---

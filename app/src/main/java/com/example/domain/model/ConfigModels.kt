@@ -204,19 +204,44 @@ enum class MiniPlayerPosition(val displayName: String) {
 }
 
 @Serializable
+enum class MiniPlayerLayoutMode(val displayName: String) {
+    COMPACT("Compact"),
+    EXPANDED("Expanded")
+}
+
+@Serializable
+enum class MiniPlayerAnimationStyle(val displayName: String) {
+    SPRING_FLOAT("Spring Float"),
+    SLIDE_SMOOTH("Smooth Slide"),
+    SCALE_FADE("Scale & Fade")
+}
+
+@Serializable
 data class MiniPlayerConfig(
     val sizeScale: Float = 1.0f,
-    val heightDp: Float = 66f,
+    val widthFraction: Float = 0.96f,
+    val heightDp: Float = 68f,
     val cornerRadiusDp: Float = 20f,
     val backgroundTransparency: Float = 0.22f,
     val blurAmountDp: Float = 24f,
+    val borderThicknessDp: Float = 1.0f,
+    val borderColorArgb: Long = 0xFFFFFFFF,
+    val useAmbientBorder: Boolean = true,
+    val ambientGlowIntensity: Float = 0.75f,
     val showThumbnail: Boolean = true,
     val progressStyle: MiniPlayerProgressStyle = MiniPlayerProgressStyle.GLOW_LINE,
+    val showProgressIndicator: Boolean = true,
     val ambientLighting: Boolean = true,
     val showPlayPause: Boolean = true,
+    val showNextPrev: Boolean = false,
     val showClose: Boolean = true,
     val showExpand: Boolean = true,
-    val position: MiniPlayerPosition = MiniPlayerPosition.ABOVE_NAV_CENTER
+    val layoutMode: MiniPlayerLayoutMode = MiniPlayerLayoutMode.COMPACT,
+    val position: MiniPlayerPosition = MiniPlayerPosition.ABOVE_NAV_CENTER,
+    val animationStyle: MiniPlayerAnimationStyle = MiniPlayerAnimationStyle.SPRING_FLOAT,
+    val crossAppOverlayEnabled: Boolean = false,
+    val overlayX: Int = 36,
+    val overlayY: Int = 220
 )
 
 @Serializable
@@ -284,7 +309,62 @@ data class AudioModePreferences(
     val rotatingArtwork: Boolean = true,
     val ambientBackdrop: Boolean = true,
     val continueInBackground: Boolean = true,
-    val showPlaybackSpeedChip: Boolean = true
+    val showPlaybackSpeedChip: Boolean = true,
+    val miniPlayerHeightDp: Float = 72f,
+    val miniPlayerCornerRadiusDp: Float = 26f,
+    val miniPlayerTransparency: Float = 0.20f,
+    val miniPlayerBlurDp: Float = 24f,
+    val miniPlayerShowArtwork: Boolean = true,
+    val miniPlayerSpinArtwork: Boolean = true,
+    val miniPlayerShowNextPrev: Boolean = true,
+    val miniPlayerShowProgress: Boolean = true,
+    val miniPlayerAccentBorder: Boolean = true,
+    val miniPlayerCompactLayout: Boolean = false
+)
+
+@Serializable
+enum class PlaybackActionId(val displayName: String) {
+    LIKE("Like"),
+    DISLIKE("Dislike"),
+    SAVE("Save"),
+    PLAYLIST("Playlist"),
+    SHARE("Share"),
+    HIDE("Hide"),
+    AUDIO_MODE("Audio Mode"),
+    INFO("Info")
+}
+
+@Serializable
+data class PlaybackActionBarConfig(
+    val actionOrder: List<PlaybackActionId> = PlaybackActionId.entries.toList(),
+    val disabledActions: Set<PlaybackActionId> = emptySet(),
+    val buttonHeightDp: Float = 40f,
+    val iconSizeDp: Float = 18f,
+    val itemSpacingDp: Float = 8f,
+    val glassTransparency: Float = 0.18f,
+    val blurAmountDp: Float = 20f,
+    val borderColorArgb: Long = 0xFFFFFFFF,
+    val useAmbientBorder: Boolean = true,
+    val glowIntensity: Float = 0.65f
+) {
+    fun resolvedVisibleActions(): List<PlaybackActionId> {
+        val ordered = (actionOrder + PlaybackActionId.entries).distinct()
+        return ordered.filterNot { it in disabledActions }
+    }
+
+    fun resolvedAllOrderedActions(): List<PlaybackActionId> {
+        return (actionOrder + PlaybackActionId.entries).distinct()
+    }
+}
+
+@Serializable
+data class LastWatchedMediaSnapshot(
+    val mediaKey: String = "",
+    val contentUri: String = "",
+    val title: String = "",
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val updatedAtMs: Long = 0L
 )
 
 @Serializable
@@ -306,6 +386,7 @@ data class LuminaSettingsSnapshot(
     val playerPrefs: PlayerPreferences = PlayerPreferences(),
     val audioModePrefs: AudioModePreferences = AudioModePreferences(),
     val libraryPrefs: LibraryPreferences = LibraryPreferences(),
+    val actionBar: PlaybackActionBarConfig = PlaybackActionBarConfig(),
     val openSubtitlesApiKey: String = "",
     val driveAccountEmail: String = ""
 )

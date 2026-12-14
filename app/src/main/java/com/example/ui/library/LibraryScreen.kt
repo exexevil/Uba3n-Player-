@@ -1,5 +1,12 @@
 package com.example.ui.library
 
+import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -7,6 +14,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -19,11 +27,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.ViewAgenda
@@ -31,6 +42,7 @@ import androidx.compose.material.icons.rounded.ViewList
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -43,14 +55,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.ambient.AmbientColorEngine
+import coil.compose.SubcomposeAsyncImage
+import coil.request.ImageRequest
+import coil.request.videoFramePercent
+import com.example.R
 import com.example.ambient.AmbientLightingBackdrop
 import com.example.ambient.AmbientPalette
 import com.example.ambient.rememberMediaAmbientPalette
@@ -58,8 +77,9 @@ import com.example.ambient.rememberResolvedAmbientColors
 import com.example.domain.model.AmbientPosition
 import com.example.domain.model.FolderGroup
 import com.example.domain.model.LibraryFilter
-import com.example.domain.model.MediaItemModel
 import com.example.domain.model.MediaSortOption
+import com.example.domain.model.formatDurationMs
+import com.example.ui.ContinueWatchingCandidate
 import com.example.ui.LuminaViewModel
 import com.example.ui.components.GlassChip
 import com.example.ui.components.GlassIconButton
@@ -85,6 +105,7 @@ fun LibraryScreen(
     val folders by viewModel.videoFolders.collectAsStateWithLifecycle()
     val permissions by viewModel.permissionsState.collectAsStateWithLifecycle()
     val isScanning by viewModel.isScanning.collectAsStateWithLifecycle()
+    val continueWatching by viewModel.continueWatchingCandidate.collectAsStateWithLifecycle()
 
     val listState = rememberLazyListState()
     var sortMenuOpen by remember { mutableStateOf(false) }
@@ -224,6 +245,23 @@ fun LibraryScreen(
                         selected = filters.filter == filter,
                         onClick = { viewModel.setLibraryFilter(filter) },
                         testTag = "filter_chip_${filter.name.lowercase()}"
+                    )
+                }
+            }
+
+            AnimatedVisibility(
+                visible = continueWatching != null,
+                enter = fadeIn(),
+                exit = fadeOut() + shrinkVertically()
+            ) {
+                continueWatching?.let { candidate ->
+                    ContinueWatchingGlassButton(
+                        candidate = candidate,
+                        accentColor = topPrimary,
+                        secondaryColor = topSecondary,
+                        onResume = { viewModel.resumeContinueWatching() },
+                        onDismiss = { viewModel.dismissContinueWatchingForSession() },
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
                     )
                 }
             }
@@ -397,6 +435,120 @@ private fun EmptyLibraryCard(
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 GlassChip(label = "Pick File", selected = true, onClick = onOpenSafMedia)
                 GlassChip(label = "Rescan", selected = false, onClick = onRefresh)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ContinueWatchingGlassButton(
+    candidate: ContinueWatchingCandidate,
+    accentColor: Color,
+    secondaryColor: Color,
+    onResume: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val tokens = LocalGlassTokens.current
+    val context = LocalContext.current
+
+    GlassSurface(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("continue_watching_button"),
+        cornerRadius = 18.dp,
+        strong = true,
+        accentBorderColor = accentColor,
+        onClick = onResume
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(56.dp)
+                        .height(36.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color.Black.copy(alpha = 0.45f))
+                ) {
+                    SubcomposeAsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(Uri.parse(candidate.item.contentUri))
+                            .videoFramePercent(0.18)
+                            .size(200, 120)
+                            .crossfade(true)
+                            .build(),
+                        contentDescription = candidate.item.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                        error = {
+                            Image(
+                                painter = painterResource(id = R.drawable.img_empty_library_hero_1797258696592),
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .size(18.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(10.dp))
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Continue Watching • ${formatDurationMs(candidate.positionMs)}",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = accentColor,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = candidate.item.title,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = tokens.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.testTag("continue_watching_dismiss")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Dismiss continue watching for now",
+                        tint = tokens.textSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.5.dp)
+                    .background(Color.White.copy(alpha = 0.08f))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .fillMaxWidth(candidate.progressFraction)
+                        .background(Brush.horizontalGradient(listOf(accentColor, secondaryColor)))
+                )
             }
         }
     }

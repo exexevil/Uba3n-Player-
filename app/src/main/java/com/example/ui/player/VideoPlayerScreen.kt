@@ -6,22 +6,26 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.media.AudioManager
+import android.net.Uri
 import android.os.Build
 import android.util.Rational
 import android.view.ViewGroup
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -41,38 +45,27 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.ThumbDown
-import androidx.compose.material.icons.filled.ThumbUp
-import androidx.compose.material.icons.outlined.FavoriteBorder
-import androidx.compose.material.icons.outlined.ThumbDown
-import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Audiotrack
-import androidx.compose.material.icons.rounded.BrightnessHigh
 import androidx.compose.material.icons.rounded.ClosedCaption
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.Headphones
-import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Replay10
-import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Speed
-import androidx.compose.material.icons.rounded.VisibilityOff
-import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.SwipeVertical
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -87,6 +80,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -97,9 +91,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -114,10 +113,19 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import coil.compose.SubcomposeAsyncImage
+import coil.request.ImageRequest
+import coil.request.videoFramePercent
+import com.example.R
+import com.example.ambient.AmbientColorEngine
 import com.example.ambient.AmbientLightingBackdrop
+import com.example.ambient.ambientCardGlow
 import com.example.ambient.rememberMediaAmbientPalette
 import com.example.ambient.rememberResolvedAmbientColors
+import com.example.domain.model.AmbientLightingConfig
 import com.example.domain.model.AmbientPosition
+import com.example.domain.model.MediaItemModel
+import com.example.domain.model.PlaybackActionId
 import com.example.domain.model.SubtitleStyleConfig
 import com.example.domain.model.VideoAspectRatioMode
 import com.example.domain.model.formatDurationMs
@@ -125,13 +133,13 @@ import com.example.subtitles.SubtitleCueParser
 import com.example.ui.LuminaViewModel
 import com.example.ui.components.GlassChip
 import com.example.ui.components.GlassIconButton
+import com.example.ui.components.GlassPlaybackActionBar
 import com.example.ui.components.GlassPillButton
 import com.example.ui.components.GlassSurface
 import com.example.ui.theme.LocalGlassTokens
 import kotlinx.coroutines.delay
 
 @OptIn(UnstableApi::class)
-@kotlin.OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun VideoPlayerScreen(
     viewModel: LuminaViewModel,
@@ -142,6 +150,7 @@ fun VideoPlayerScreen(
     val tokens = LocalGlassTokens.current
     val context = LocalContext.current
     val activity = context as? Activity
+    val density = LocalDensity.current
 
     val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
     val subtitleState by viewModel.subtitleState.collectAsStateWithLifecycle()
@@ -155,11 +164,12 @@ fun VideoPlayerScreen(
     var gestureHudText by remember { mutableStateOf<String?>(null) }
     var draggingProgress by remember { mutableStateOf(false) }
     var sliderVal by remember { mutableFloatStateOf(0f) }
+    var dragTransitionOffsetY by remember { mutableFloatStateOf(0f) }
 
     val extracted = rememberMediaAmbientPalette(item, viewModel.ambientEngine, tokens.config)
     val (glowPrimary, glowSecondary) = rememberResolvedAmbientColors(extracted, settings.ambient, tokens.config)
 
-    // Handle Back button: exit fullscreen first, otherwise minimize to floating mini-player WITHOUT stopping playback!
+    // Back button exits portrait immersive fullscreen first, otherwise minimizes smoothly to mini-player
     BackHandler {
         if (playbackState.isFullscreen) {
             viewModel.playback.setFullscreen(false)
@@ -168,18 +178,17 @@ fun VideoPlayerScreen(
         }
     }
 
-    // Apply fullscreen orientation & immersive system bars cleanly
+    // Keep playback strictly Portrait; hide system bars when in Portrait Immersive Fullscreen
     DisposableEffect(playbackState.isFullscreen) {
         val window = activity?.window
         if (window != null) {
             val controller = WindowCompat.getInsetsController(window, window.decorView)
+            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
             if (playbackState.isFullscreen) {
                 controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
                 controller.hide(WindowInsetsCompat.Type.systemBars())
-                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             } else {
                 controller.show(WindowInsetsCompat.Type.systemBars())
-                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             }
         }
         onDispose {
@@ -191,7 +200,6 @@ fun VideoPlayerScreen(
         }
     }
 
-    // Auto-hide controls after inactivity while playing
     LaunchedEffect(controlsVisible, interactionNonce, playbackState.isPlaying) {
         if (controlsVisible && playbackState.isPlaying && !draggingProgress) {
             delay(3600L)
@@ -233,6 +241,79 @@ fun VideoPlayerScreen(
     val ambientVideoEnabled = settings.ambient.enabled &&
         if (playbackState.isFullscreen) settings.ambient.fullscreenLighting else settings.ambient.videoSpecificLighting
 
+    val videoWidth = playbackState.videoWidth.takeIf { it > 0 } ?: item.width
+    val videoHeight = playbackState.videoHeight.takeIf { it > 0 } ?: item.height
+    val naturalAspectRatio = if (videoWidth > 0 && videoHeight > 0) {
+        (videoWidth.toFloat() / videoHeight.toFloat()).coerceIn(0.42f, 2.5f)
+    } else {
+        16f / 9f
+    }
+
+    val player = viewModel.playback.playerOrNull
+    val resizeMode = when (playbackState.aspectRatio) {
+        VideoAspectRatioMode.FIT,
+        VideoAspectRatioMode.SIXTEEN_NINE,
+        VideoAspectRatioMode.FOUR_THREE -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+        VideoAspectRatioMode.ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+        VideoAspectRatioMode.STRETCH -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+    }
+    val keepScreenOn = settings.playerPrefs.keepScreenOn
+
+    // Single persistent PlayerView instance moved cleanly between standard & immersive portrait containers
+    val persistentPlayerSurface = remember {
+        movableContentOf<Player?, Int, Boolean> { boundPlayer, targetResizeMode, targetKeepOn ->
+            AndroidView(
+                factory = { ctx ->
+                    PlayerView(ctx).apply {
+                        useController = false
+                        setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+                        setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
+                    }
+                },
+                update = { pv ->
+                    if (pv.player !== boundPlayer) {
+                        pv.player = boundPlayer
+                    }
+                    if (pv.resizeMode != targetResizeMode) {
+                        pv.resizeMode = targetResizeMode
+                    }
+                    if (pv.keepScreenOn != targetKeepOn) {
+                        pv.keepScreenOn = targetKeepOn
+                    }
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+    }
+
+    val animatedDragOffset by animateFloatAsState(
+        targetValue = dragTransitionOffsetY,
+        animationSpec = spring(stiffness = 550f),
+        label = "swipeOffset"
+    )
+    val fullscreenCorner by animateDpAsState(
+        targetValue = if (playbackState.isFullscreen && ambientVideoEnabled) 18.dp else 0.dp,
+        label = "fullscreenCorner"
+    )
+
+    val swipeThresholdUpPx = with(density) { 64.dp.toPx() }
+    val swipeThresholdDownPx = with(density) { 80.dp.toPx() }
+
+    val handleCenterVerticalGestureEnd: (Float, Float) -> Unit = { totalDeltaY, velocityY ->
+        dragTransitionOffsetY = 0f
+        if (!playbackState.isControlsLocked) {
+            if (!playbackState.isFullscreen && (totalDeltaY < -swipeThresholdUpPx || velocityY < -650f)) {
+                viewModel.playback.setFullscreen(true)
+            } else if (playbackState.isFullscreen && (totalDeltaY > swipeThresholdDownPx || velocityY > 680f)) {
+                viewModel.playback.minimizeToMiniPlayer()
+            }
+        }
+    }
+
     AmbientLightingBackdrop(
         primaryColor = glowPrimary,
         secondaryColor = glowSecondary,
@@ -241,19 +322,65 @@ fun VideoPlayerScreen(
         modifier = modifier
             .fillMaxSize()
             .background(if (playbackState.isFullscreen) Color(0xFF03050B) else tokens.background)
+            .graphicsLayer {
+                if (playbackState.isFullscreen && animatedDragOffset > 0f) {
+                    translationY = animatedDragOffset * 0.45f
+                    val shrink = (1f - (animatedDragOffset / 2200f)).coerceIn(0.86f, 1f)
+                    scaleX = shrink
+                    scaleY = shrink
+                }
+            }
     ) {
         if (playbackState.isFullscreen) {
+            // Portrait Immersive Fullscreen with Dynamic Ambient Surround outside non-matching aspect frames
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(if (ambientVideoEnabled) 10.dp else 0.dp)
+                    .testTag("video_immersive_fullscreen")
             ) {
-                VideoSurfaceWithGestures(
-                    player = viewModel.playback.playerOrNull,
-                    aspectRatioMode = playbackState.aspectRatio,
-                    keepScreenOn = settings.playerPrefs.keepScreenOn,
+                val frameModifier = when (playbackState.aspectRatio) {
+                    VideoAspectRatioMode.FIT -> if (naturalAspectRatio > 0.72f) {
+                        Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(naturalAspectRatio)
+                    } else {
+                        Modifier.fillMaxSize()
+                    }
+                    VideoAspectRatioMode.SIXTEEN_NINE -> Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(16f / 9f)
+                    VideoAspectRatioMode.FOUR_THREE -> Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(4f / 3f)
+                    VideoAspectRatioMode.ZOOM,
+                    VideoAspectRatioMode.STRETCH -> Modifier.fillMaxSize()
+                }
+
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(horizontal = if (ambientVideoEnabled && naturalAspectRatio > 0.75f) 8.dp else 0.dp)
+                        .then(frameModifier)
+                        .clip(RoundedCornerShape(fullscreenCorner))
+                        .then(
+                            if (ambientVideoEnabled && naturalAspectRatio > 0.75f) {
+                                Modifier.border(
+                                    1.dp,
+                                    glowPrimary.copy(alpha = 0.35f),
+                                    RoundedCornerShape(fullscreenCorner)
+                                )
+                            } else Modifier
+                        )
+                        .background(Color.Black.copy(alpha = 0.85f))
+                ) {
+                    persistentPlayerSurface(player, resizeMode, keepScreenOn)
+                }
+
+                // Gesture Layer across full immersive surface
+                VideoGestureOverlay(
                     gesturesEnabled = settings.playerPrefs.swipeGesturesEnabled && !playbackState.isControlsLocked,
                     doubleTapSeekSec = settings.playerPrefs.doubleTapSeekSeconds,
+                    isFullscreen = true,
                     onTap = {
                         controlsVisible = !controlsVisible
                         interactionNonce++
@@ -281,9 +408,13 @@ fun VideoPlayerScreen(
                             gestureHudText = "Volume ${(next * 100) / maxVol}%"
                         }
                     },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clip(RoundedCornerShape(if (ambientVideoEnabled) 14.dp else 0.dp))
+                    onCenterVerticalDrag = { totalY ->
+                        if (totalY > 0f) {
+                            dragTransitionOffsetY = totalY.coerceAtMost(320f)
+                        }
+                    },
+                    onCenterVerticalDragEnd = handleCenterVerticalGestureEnd,
+                    modifier = Modifier.fillMaxSize()
                 )
 
                 activeCueText?.let { cue ->
@@ -316,15 +447,11 @@ fun VideoPlayerScreen(
                     progressFraction = progressFraction,
                     speed = playbackState.playbackSpeed,
                     aspectRatio = playbackState.aspectRatio,
-                    shuffleEnabled = playbackState.shuffleEnabled,
-                    repeatMode = playbackState.repeatMode,
                     glowPrimary = glowPrimary,
                     onToggleLock = { viewModel.playback.toggleControlsLocked() },
-                    onMinimize = {
-                        viewModel.playback.setFullscreen(false)
-                        viewModel.playback.minimizeToMiniPlayer()
-                    },
-                    onEnterPip = { enterPipMode(activity) },
+                    onMinimize = { viewModel.playback.minimizeToMiniPlayer() },
+                    onEnterPip = { enterPipMode(activity, videoWidth, videoHeight) },
+                    onFloatOverApps = { viewModel.requestCrossAppFloatingOverlay() },
                     onSwitchAudioMode = { viewModel.playback.switchToAudioMode() },
                     onOpenQueue = onOpenQueue,
                     onPrevious = { viewModel.playback.previousTrack() },
@@ -345,26 +472,33 @@ fun VideoPlayerScreen(
                 )
             }
         } else {
-            // Portrait / Standard YouTube-inspired Player Layout
+            // YouTube-Inspired Portrait Video Player + Up Next Thumbnail Queue
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .windowInsetsPadding(WindowInsets.statusBars)
                     .windowInsetsPadding(WindowInsets.navigationBars)
             ) {
-                // Upper Video Display
+                val standardContainerAspect = naturalAspectRatio.coerceIn(1.1f, 1.88f)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .aspectRatio(16f / 9f)
+                        .aspectRatio(standardContainerAspect)
                         .background(Color.Black)
+                        .graphicsLayer {
+                            if (animatedDragOffset < 0f) {
+                                val expandFactor = (1f + (-animatedDragOffset / 1600f)).coerceIn(1f, 1.08f)
+                                scaleX = expandFactor
+                                scaleY = expandFactor
+                            }
+                        }
                 ) {
-                    VideoSurfaceWithGestures(
-                        player = viewModel.playback.playerOrNull,
-                        aspectRatioMode = playbackState.aspectRatio,
-                        keepScreenOn = settings.playerPrefs.keepScreenOn,
+                    persistentPlayerSurface(player, resizeMode, keepScreenOn)
+
+                    VideoGestureOverlay(
                         gesturesEnabled = settings.playerPrefs.swipeGesturesEnabled && !playbackState.isControlsLocked,
                         doubleTapSeekSec = settings.playerPrefs.doubleTapSeekSeconds,
+                        isFullscreen = false,
                         onTap = {
                             controlsVisible = !controlsVisible
                             interactionNonce++
@@ -392,6 +526,12 @@ fun VideoPlayerScreen(
                                 gestureHudText = "Volume ${(next * 100) / maxVol}%"
                             }
                         },
+                        onCenterVerticalDrag = { totalY ->
+                            if (totalY < 0f) {
+                                dragTransitionOffsetY = totalY.coerceAtLeast(-220f)
+                            }
+                        },
+                        onCenterVerticalDragEnd = handleCenterVerticalGestureEnd,
                         modifier = Modifier.fillMaxSize()
                     )
 
@@ -404,7 +544,10 @@ fun VideoPlayerScreen(
                     }
 
                     if (playbackState.isBuffering) {
-                        CircularProgressIndicator(color = glowPrimary, modifier = Modifier.align(Alignment.Center))
+                        CircularProgressIndicator(
+                            color = glowPrimary,
+                            modifier = Modifier.align(Alignment.Center)
+                        )
                     }
 
                     gestureHudText?.let { hud ->
@@ -422,12 +565,11 @@ fun VideoPlayerScreen(
                         progressFraction = progressFraction,
                         speed = playbackState.playbackSpeed,
                         aspectRatio = playbackState.aspectRatio,
-                        shuffleEnabled = playbackState.shuffleEnabled,
-                        repeatMode = playbackState.repeatMode,
                         glowPrimary = glowPrimary,
                         onToggleLock = { viewModel.playback.toggleControlsLocked() },
                         onMinimize = { viewModel.playback.minimizeToMiniPlayer() },
-                        onEnterPip = { enterPipMode(activity) },
+                        onEnterPip = { enterPipMode(activity, videoWidth, videoHeight) },
+                        onFloatOverApps = { viewModel.requestCrossAppFloatingOverlay() },
                         onSwitchAudioMode = { viewModel.playback.switchToAudioMode() },
                         onOpenQueue = onOpenQueue,
                         onPrevious = { viewModel.playback.previousTrack() },
@@ -448,7 +590,7 @@ fun VideoPlayerScreen(
                     )
                 }
 
-                // Below-Video Ambient Lighting & Info Section
+                // Below-Video Ambient Lighting, Customizable Action Bar & YouTube-Style Up Next Queue
                 AmbientLightingBackdrop(
                     primaryColor = glowPrimary,
                     secondaryColor = glowSecondary,
@@ -456,13 +598,22 @@ fun VideoPlayerScreen(
                     overridePosition = AmbientPosition.TOP,
                     modifier = Modifier.weight(1f)
                 ) {
+                    val upcomingQueue = remember(playbackState.queue, playbackState.currentIndex) {
+                        if (playbackState.currentIndex in playbackState.queue.indices) {
+                            playbackState.queue.drop(playbackState.currentIndex + 1)
+                        } else {
+                            playbackState.queue.filter { it.mediaKey != item.mediaKey }
+                        }
+                    }
+
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
                             .verticalScroll(rememberScrollState())
-                            .padding(16.dp),
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
+                        // Video Title & Metadata
                         Column {
                             Text(
                                 text = item.title,
@@ -484,126 +635,38 @@ fun VideoPlayerScreen(
                             )
                         }
 
-                        // YouTube-inspired Glass Action Row
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            GlassChip(
-                                label = "Like",
-                                selected = item.isLiked,
-                                leadingIcon = if (item.isLiked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
-                                onClick = { viewModel.toggleLike(item.mediaKey) },
-                                testTag = "player_like_button"
-                            )
-                            GlassChip(
-                                label = "Dislike",
-                                selected = item.isDisliked,
-                                leadingIcon = if (item.isDisliked) Icons.Filled.ThumbDown else Icons.Outlined.ThumbDown,
-                                onClick = { viewModel.toggleDislike(item.mediaKey) },
-                                testTag = "player_dislike_button"
-                            )
-                            GlassChip(
-                                label = if (item.isFavorite) "Saved" else "Save",
-                                selected = item.isFavorite,
-                                leadingIcon = if (item.isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                                onClick = { viewModel.toggleFavorite(item.mediaKey) },
-                                testTag = "player_save_button"
-                            )
-                            GlassChip(
-                                label = "Playlist",
-                                selected = false,
-                                leadingIcon = Icons.AutoMirrored.Rounded.PlaylistAdd,
-                                onClick = { viewModel.openAddToPlaylistDialog(item) },
-                                testTag = "player_playlist_button"
-                            )
-                            GlassChip(
-                                label = "Share",
-                                selected = false,
-                                leadingIcon = Icons.Rounded.Share,
-                                onClick = {
-                                    context.startActivity(
+                        // Customizable Translucent Glass Action Bar
+                        GlassPlaybackActionBar(
+                            item = item,
+                            config = settings.actionBar,
+                            ambientPrimary = glowPrimary,
+                            onAction = { actionId ->
+                                when (actionId) {
+                                    PlaybackActionId.LIKE -> viewModel.toggleLike(item.mediaKey)
+                                    PlaybackActionId.DISLIKE -> viewModel.toggleDislike(item.mediaKey)
+                                    PlaybackActionId.SAVE -> viewModel.toggleFavorite(item.mediaKey)
+                                    PlaybackActionId.PLAYLIST -> viewModel.openAddToPlaylistDialog(item)
+                                    PlaybackActionId.SHARE -> context.startActivity(
                                         Intent.createChooser(viewModel.buildShareMediaIntent(item), "Share Video")
                                     )
-                                },
-                                testTag = "player_share_button"
-                            )
-                            GlassChip(
-                                label = "Hide",
-                                selected = false,
-                                leadingIcon = Icons.Rounded.VisibilityOff,
-                                onClick = {
-                                    viewModel.hideMedia(item)
-                                    viewModel.playback.minimizeToMiniPlayer()
-                                },
-                                testTag = "player_hide_button"
-                            )
-                            GlassChip(
-                                label = "Audio Mode",
-                                selected = false,
-                                leadingIcon = Icons.Rounded.Headphones,
-                                onClick = { viewModel.playback.switchToAudioMode() },
-                                testTag = "player_audio_mode_button"
-                            )
-                            GlassChip(
-                                label = "Info",
-                                selected = false,
-                                leadingIcon = Icons.Rounded.Info,
-                                onClick = { viewModel.openInfoDialog(item) }
-                            )
-                        }
-
-                        // Up Next Smart Shuffle Card
-                        if (playbackState.queue.size > 1) {
-                            GlassSurface(
-                                modifier = Modifier.fillMaxWidth(),
-                                onClick = onOpenQueue,
-                                accentBorderColor = glowPrimary
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(14.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
-                                        contentDescription = null,
-                                        tint = glowPrimary
-                                    )
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                    val nextItem = playbackState.queue.getOrNull(playbackState.currentIndex + 1)
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "Up Next (${playbackState.queue.size} in queue)",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = tokens.textPrimary
-                                        )
-                                        Text(
-                                            text = nextItem?.title ?: "End of queue",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = tokens.textSecondary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                                    PlaybackActionId.HIDE -> {
+                                        viewModel.hideMedia(item)
+                                        viewModel.playback.minimizeToMiniPlayer()
                                     }
-                                    GlassChip(
-                                        label = if (playbackState.shuffleEnabled) "Shuffled" else "Ordered",
-                                        selected = playbackState.shuffleEnabled,
-                                        leadingIcon = Icons.Rounded.Shuffle,
-                                        onClick = { viewModel.playback.toggleShuffle() }
-                                    )
+                                    PlaybackActionId.AUDIO_MODE -> viewModel.playback.switchToAudioMode()
+                                    PlaybackActionId.INFO -> viewModel.openInfoDialog(item)
                                 }
                             }
-                        }
+                        )
 
-                        // Quick Controls Strip (Subtitles, Audio, Repeat, Speed)
+                        // Quick Controls Strip (Subtitles, Audio, Repeat, Aspect, Speed, Float Over Apps)
                         GlassSurface(modifier = Modifier.fillMaxWidth()) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(12.dp),
-                                horizontalArrangement = Arrangement.SpaceEvenly
+                                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceEvenly,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 GlassIconButton(
                                     icon = Icons.Rounded.ClosedCaption,
@@ -627,6 +690,13 @@ fun VideoPlayerScreen(
                                     contentDescription = "Aspect ratio",
                                     onClick = { viewModel.playback.cycleAspectRatio() }
                                 )
+                                GlassIconButton(
+                                    icon = Icons.Rounded.PictureInPictureAlt,
+                                    contentDescription = "Float over other apps",
+                                    active = settings.miniPlayer.crossAppOverlayEnabled,
+                                    onClick = { viewModel.requestCrossAppFloatingOverlay() },
+                                    testTag = "player_float_overlay_button"
+                                )
                                 Box {
                                     GlassIconButton(
                                         icon = Icons.Rounded.Speed,
@@ -645,6 +715,84 @@ fun VideoPlayerScreen(
                                         }
                                     }
                                 }
+                            }
+                        }
+
+                        // Up Next Header + Shuffle Toggle
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Up Next",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = tokens.textPrimary
+                                )
+                                Text(
+                                    text = if (upcomingQueue.isEmpty()) {
+                                        "Single video session"
+                                    } else {
+                                        "${upcomingQueue.size} videos queued"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = tokens.textSecondary
+                                )
+                            }
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                GlassChip(
+                                    label = if (playbackState.shuffleEnabled) "Shuffle On" else "Ordered",
+                                    selected = playbackState.shuffleEnabled,
+                                    leadingIcon = Icons.Rounded.Shuffle,
+                                    onClick = { viewModel.playback.toggleShuffle() },
+                                    testTag = "up_next_shuffle_toggle"
+                                )
+                                GlassChip(
+                                    label = "Queue",
+                                    selected = false,
+                                    leadingIcon = Icons.AutoMirrored.Rounded.QueueMusic,
+                                    onClick = onOpenQueue,
+                                    testTag = "up_next_open_queue"
+                                )
+                            }
+                        }
+
+                        // YouTube-Inspired Large Thumbnail Up Next Queue List
+                        if (upcomingQueue.isEmpty()) {
+                            GlassSurface(modifier = Modifier.fillMaxWidth()) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(16.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.SwipeVertical,
+                                        contentDescription = null,
+                                        tint = glowPrimary
+                                    )
+                                    Text(
+                                        text = "Swipe up on the video for portrait fullscreen, or tap Queue to append more local videos.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = tokens.textSecondary
+                                    )
+                                }
+                            }
+                        } else {
+                            upcomingQueue.take(24).forEachIndexed { idx, nextVideo ->
+                                UpNextRecommendationCard(
+                                    item = nextVideo,
+                                    queuePosition = idx + 1,
+                                    ambientConfig = settings.ambient,
+                                    ambientEngine = viewModel.ambientEngine,
+                                    onClick = { viewModel.playRecommendation(nextVideo) }
+                                )
                             }
                         }
                     }
@@ -683,27 +831,162 @@ fun VideoPlayerScreen(
     }
 }
 
-@OptIn(UnstableApi::class)
 @Composable
-private fun VideoSurfaceWithGestures(
-    player: Player?,
-    aspectRatioMode: VideoAspectRatioMode,
-    keepScreenOn: Boolean,
+private fun UpNextRecommendationCard(
+    item: MediaItemModel,
+    queuePosition: Int,
+    ambientConfig: AmbientLightingConfig,
+    ambientEngine: AmbientColorEngine,
+    onClick: () -> Unit
+) {
+    val tokens = LocalGlassTokens.current
+    val context = LocalContext.current
+    val extracted = rememberMediaAmbientPalette(item, ambientEngine, tokens.config)
+    val (glowPrimary, glowSecondary) = rememberResolvedAmbientColors(extracted, ambientConfig, tokens.config)
+    val corner = (tokens.cornerRadius - 4.dp).coerceAtLeast(14.dp)
+
+    GlassSurface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("up_next_item_${item.mediaKey}")
+            .ambientCardGlow(
+                primaryColor = glowPrimary,
+                secondaryColor = glowSecondary,
+                enabled = ambientConfig.enabled && ambientConfig.libraryCardLighting,
+                intensity = ambientConfig.intensity * 0.72f,
+                cornerRadius = corner
+            ),
+        cornerRadius = corner,
+        accentBorderColor = if (ambientConfig.enabled) glowPrimary else null,
+        onClick = onClick
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 9f)
+                    .background(Color.Black)
+            ) {
+                SubcomposeAsyncImage(
+                    model = ImageRequest.Builder(context)
+                        .data(Uri.parse(item.contentUri))
+                        .videoFramePercent(0.18)
+                        .size(640, 360)
+                        .crossfade(true)
+                        .build(),
+                    contentDescription = item.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                    error = {
+                        Image(
+                            painter = painterResource(id = R.drawable.img_empty_library_hero_1797258696592),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                )
+
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(54.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f))
+                            )
+                        )
+                )
+
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(10.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color.Black.copy(alpha = 0.65f))
+                        .border(1.dp, glowPrimary.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                ) {
+                    Text(
+                        text = if (queuePosition == 1) "UP NEXT" else "#$queuePosition",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = glowPrimary
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(10.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color.Black.copy(alpha = 0.72f))
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                ) {
+                    Text(
+                        text = item.formattedDuration,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = item.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = tokens.textPrimary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(3.dp))
+                    val infoLine = buildList {
+                        add(item.folderName)
+                        item.resolutionLabel?.let { add(it) }
+                        if (item.sizeBytes > 0L) add(item.formattedSize)
+                    }.joinToString(" • ")
+                    Text(
+                        text = infoLine,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tokens.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = "Play ${item.title}",
+                    tint = glowPrimary,
+                    modifier = Modifier.size(26.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun VideoGestureOverlay(
     gesturesEnabled: Boolean,
     doubleTapSeekSec: Int,
+    isFullscreen: Boolean,
     onTap: () -> Unit,
     onDoubleTapSeek: (Long) -> Unit,
     onBrightnessDrag: (Float) -> Unit,
     onVolumeDrag: (Float) -> Unit,
+    onCenterVerticalDrag: (Float) -> Unit,
+    onCenterVerticalDragEnd: (Float, Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val resizeMode = when (aspectRatioMode) {
-        VideoAspectRatioMode.FIT, VideoAspectRatioMode.SIXTEEN_NINE, VideoAspectRatioMode.FOUR_THREE ->
-            AspectRatioFrameLayout.RESIZE_MODE_FIT
-        VideoAspectRatioMode.ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-        VideoAspectRatioMode.STRETCH -> AspectRatioFrameLayout.RESIZE_MODE_FILL
-    }
-
     Box(
         modifier = modifier
             .pointerInput(gesturesEnabled, doubleTapSeekSec) {
@@ -720,39 +1003,50 @@ private fun VideoSurfaceWithGestures(
                     }
                 )
             }
-            .pointerInput(gesturesEnabled) {
+            .pointerInput(gesturesEnabled, isFullscreen) {
                 if (!gesturesEnabled) return@pointerInput
-                detectVerticalDragGestures { change, dragAmount ->
-                    val h = size.height.coerceAtLeast(1)
-                    val delta = -dragAmount / h.toFloat()
-                    if (change.position.x < size.width / 2f) {
-                        onBrightnessDrag(delta)
-                    } else {
-                        onVolumeDrag(delta)
+                val velocityTracker = VelocityTracker()
+                var startInCenterZone = false
+                var cumulativeY = 0f
+                var startX = 0f
+
+                detectVerticalDragGestures(
+                    onDragStart = { offset ->
+                        velocityTracker.resetTracking()
+                        cumulativeY = 0f
+                        startX = offset.x
+                        val w = size.width.coerceAtLeast(1).toFloat()
+                        startInCenterZone = offset.x in (w * 0.22f)..(w * 0.78f)
+                    },
+                    onVerticalDrag = { change, dragAmount ->
+                        velocityTracker.addPosition(change.uptimeMillis, change.position)
+                        cumulativeY += dragAmount
+                        if (startInCenterZone) {
+                            onCenterVerticalDrag(cumulativeY)
+                        } else {
+                            val h = size.height.coerceAtLeast(1)
+                            val delta = -dragAmount / h.toFloat()
+                            if (startX < size.width / 2f) {
+                                onBrightnessDrag(delta)
+                            } else {
+                                onVolumeDrag(delta)
+                            }
+                        }
+                    },
+                    onDragEnd = {
+                        if (startInCenterZone) {
+                            val velY = velocityTracker.calculateVelocity().y
+                            onCenterVerticalDragEnd(cumulativeY, velY)
+                        }
+                    },
+                    onDragCancel = {
+                        if (startInCenterZone) {
+                            onCenterVerticalDragEnd(0f, 0f)
+                        }
                     }
-                }
+                )
             }
-    ) {
-        AndroidView(
-            factory = { ctx ->
-                PlayerView(ctx).apply {
-                    useController = false
-                    layoutParams = ViewGroup.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT
-                    )
-                }
-            },
-            update = { pv ->
-                if (pv.player !== player) {
-                    pv.player = player
-                }
-                pv.resizeMode = resizeMode
-                pv.keepScreenOn = keepScreenOn
-            },
-            modifier = Modifier.fillMaxSize()
-        )
-    }
+    )
 }
 
 @Composable
@@ -767,12 +1061,11 @@ private fun PlayerControlsOverlay(
     progressFraction: Float,
     speed: Float,
     aspectRatio: VideoAspectRatioMode,
-    shuffleEnabled: Boolean,
-    repeatMode: Int,
     glowPrimary: Color,
     onToggleLock: () -> Unit,
     onMinimize: () -> Unit,
     onEnterPip: () -> Unit,
+    onFloatOverApps: () -> Unit,
     onSwitchAudioMode: () -> Unit,
     onOpenQueue: () -> Unit,
     onPrevious: () -> Unit,
@@ -816,12 +1109,15 @@ private fun PlayerControlsOverlay(
                         Brush.verticalGradient(
                             listOf(
                                 Color.Black.copy(alpha = 0.62f),
-                                Color.Black.copy(alpha = 0.16f),
+                                Color.Black.copy(alpha = 0.14f),
                                 Color.Black.copy(alpha = 0.72f)
                             )
                         )
                     )
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .padding(
+                        horizontal = 12.dp,
+                        vertical = if (isFullscreen) 24.dp else 10.dp
+                    )
             ) {
                 // Top Bar
                 Row(
@@ -865,11 +1161,20 @@ private fun PlayerControlsOverlay(
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                             GlassIconButton(
                                 icon = Icons.Rounded.PictureInPictureAlt,
-                                contentDescription = "Picture in Picture",
+                                contentDescription = "Picture in Picture or Floating Overlay",
                                 size = 36.dp,
                                 iconSize = 18.dp,
                                 tint = Color.White,
                                 onClick = onEnterPip
+                            )
+                        } else {
+                            GlassIconButton(
+                                icon = Icons.Rounded.PictureInPictureAlt,
+                                contentDescription = "Float over other apps",
+                                size = 36.dp,
+                                iconSize = 18.dp,
+                                tint = Color.White,
+                                onClick = onFloatOverApps
                             )
                         }
                         GlassIconButton(
@@ -1012,7 +1317,7 @@ private fun PlayerControlsOverlay(
 
                         GlassIconButton(
                             icon = if (isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
-                            contentDescription = if (isFullscreen) "Exit fullscreen" else "Enter fullscreen",
+                            contentDescription = if (isFullscreen) "Exit portrait fullscreen" else "Enter portrait fullscreen",
                             size = 36.dp,
                             iconSize = 20.dp,
                             tint = Color.White,
@@ -1083,11 +1388,14 @@ private fun GestureHudPill(text: String, modifier: Modifier = Modifier) {
     }
 }
 
-private fun enterPipMode(activity: Activity?) {
+private fun enterPipMode(activity: Activity?, videoWidth: Int, videoHeight: Int) {
     if (activity == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
     runCatching {
+        val w = videoWidth.takeIf { it > 0 } ?: 16
+        val h = videoHeight.takeIf { it > 0 } ?: 9
+        val ratio = Rational(w, h).coerceIn(Rational(100, 239), Rational(239, 100))
         val params = PictureInPictureParams.Builder()
-            .setAspectRatio(Rational(16, 9))
+            .setAspectRatio(ratio)
             .build()
         activity.enterPictureInPictureMode(params)
     }

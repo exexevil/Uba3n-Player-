@@ -36,7 +36,7 @@ class LuminaApplication : Application(), ImageLoaderFactory {
     }
     val googleDriveClient: GoogleDriveBackupClient by lazy { GoogleDriveBackupClient(this) }
     val playbackController: PlaybackController by lazy {
-        PlaybackController(this, libraryRepository, appScope)
+        PlaybackController(this, libraryRepository, appScope, settingsRepository)
     }
 
     override fun newImageLoader(): ImageLoader {

@@ -13,10 +13,13 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
+import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import com.example.data.preferences.SettingsRepository
 import com.example.data.repository.MediaLibraryRepository
+import com.example.domain.model.LastWatchedMediaSnapshot
 import com.example.domain.model.MediaItemModel
 import com.example.domain.model.MediaType
 import com.example.domain.model.PlayerPreferences
@@ -60,6 +63,8 @@ data class PlaybackUiState(
     val isBuffering: Boolean = false,
     val currentPositionMs: Long = 0L,
     val durationMs: Long = 0L,
+    val videoWidth: Int = 0,
+    val videoHeight: Int = 0,
     val playbackSpeed: Float = 1.0f,
     val shuffleEnabled: Boolean = true,
     val repeatMode: Int = Player.REPEAT_MODE_OFF,
@@ -74,11 +79,51 @@ data class PlaybackUiState(
     val errorMessage: String? = null
 )
 
+object QueueShuffleHelper {
+    fun buildUpcomingQueue(
+        current: MediaItemModel,
+        before: List<MediaItemModel>,
+        currentAfter: List<MediaItemModel>,
+        originalPool: List<MediaItemModel>,
+        shuffleEnabled: Boolean
+    ): List<MediaItemModel> {
+        val excludedKeys = (before.map { it.mediaKey } + current.mediaKey).toSet()
+        return if (shuffleEnabled) {
+            val pool = (currentAfter + originalPool)
+                .distinctBy { it.mediaKey }
+                .filterNot { it.mediaKey in excludedKeys }
+            val shuffled = pool.shuffled().toMutableList()
+            if (shuffled.size > 1 && shuffled.first().mediaKey == current.mediaKey) {
+                val swapIdx = shuffled.indexOfFirst { it.mediaKey != current.mediaKey }
+                if (swapIdx > 0) {
+                    val tmp = shuffled[0]
+                    shuffled[0] = shuffled[swapIdx]
+                    shuffled[swapIdx] = tmp
+                }
+            }
+            before + current + shuffled
+        } else {
+            val baseOrder = if (originalPool.isNotEmpty()) originalPool else (before + current + currentAfter)
+            val seqIdx = baseOrder.indexOfFirst { it.mediaKey == current.mediaKey }
+            val orderedCandidates = if (seqIdx >= 0) {
+                baseOrder.subList(seqIdx + 1, baseOrder.size) + baseOrder.subList(0, seqIdx)
+            } else {
+                baseOrder
+            }
+            val restoredAfter = orderedCandidates
+                .distinctBy { it.mediaKey }
+                .filterNot { it.mediaKey in excludedKeys }
+            before + current + restoredAfter
+        }
+    }
+}
+
 @OptIn(UnstableApi::class)
 class PlaybackController(
     private val context: Context,
     private val libraryRepository: MediaLibraryRepository,
-    private val scope: CoroutineScope
+    private val scope: CoroutineScope,
+    private val settingsRepository: SettingsRepository? = null
 ) {
     private val _state = MutableStateFlow(PlaybackUiState())
     val state: StateFlow<PlaybackUiState> = _state.asStateFlow()
@@ -89,6 +134,7 @@ class PlaybackController(
     private var progressJob: Job? = null
     private var lastSavedPositionAtMs: Long = 0L
     private var playerPrefs: PlayerPreferences = PlayerPreferences()
+    private var originalOrderedPool: List<MediaItemModel> = emptyList()
 
     val playerOrNull: Player? get() = controller
 
@@ -140,7 +186,8 @@ class PlaybackController(
         selected: MediaItemModel,
         eligiblePool: List<MediaItemModel>,
         smartShuffle: Boolean = playerPrefs.smartShuffleEnabled,
-        openAsAudioMode: Boolean = selected.type == MediaType.AUDIO
+        openAsAudioMode: Boolean = selected.type == MediaType.AUDIO,
+        overrideStartPositionMs: Long? = null
     ) {
         if (!libraryRepository.isMediaAccessible(selected)) {
             _state.update {
@@ -149,13 +196,27 @@ class PlaybackController(
             return
         }
 
-        val distinctRest = eligiblePool
-            .filter { it.mediaKey != selected.mediaKey && !it.isHidden }
+        val cleanPool = eligiblePool
+            .filter { !it.isHidden }
             .distinctBy { it.mediaKey }
-        val orderedRest = if (smartShuffle) distinctRest.shuffled() else distinctRest
+        originalOrderedPool = if (cleanPool.any { it.mediaKey == selected.mediaKey }) {
+            cleanPool
+        } else {
+            listOf(selected) + cleanPool
+        }
+
+        val selectedSeqIndex = originalOrderedPool.indexOfFirst { it.mediaKey == selected.mediaKey }
+        val sequentialRest = if (selectedSeqIndex >= 0) {
+            originalOrderedPool.subList(selectedSeqIndex + 1, originalOrderedPool.size) +
+                originalOrderedPool.subList(0, selectedSeqIndex)
+        } else {
+            originalOrderedPool.filter { it.mediaKey != selected.mediaKey }
+        }.filter { it.mediaKey != selected.mediaKey }
+
+        val orderedRest = if (smartShuffle) sequentialRest.shuffled() else sequentialRest
         val newQueue = listOf(selected) + orderedRest
 
-        val startPosition = if (
+        val startPosition = overrideStartPositionMs?.coerceAtLeast(0L) ?: if (
             playerPrefs.rememberPosition &&
             selected.playbackPositionMs > 1500L &&
             (selected.durationMs <= 0L || selected.playbackPositionMs < selected.durationMs - 4000L)
@@ -174,8 +235,11 @@ class PlaybackController(
                 displayMode = if (openAsAudioMode) PlayerDisplayMode.AUDIO_MODE else PlayerDisplayMode.FULL_VIDEO,
                 preferAudioModeOnExpand = openAsAudioMode,
                 isControlsLocked = false,
+                isFullscreen = false,
                 errorMessage = null,
                 durationMs = selected.durationMs,
+                videoWidth = selected.width,
+                videoHeight = selected.height,
                 currentPositionMs = startPosition
             )
         }
@@ -192,6 +256,28 @@ class PlaybackController(
 
         scope.launch {
             libraryRepository.updatePlaybackProgress(selected.mediaKey, startPosition, markPlayed = true)
+            saveLastWatchedSnapshot(selected, startPosition)
+        }
+    }
+
+    fun playRecommendation(item: MediaItemModel, fallbackPool: List<MediaItemModel>) {
+        if (!libraryRepository.isMediaAccessible(item)) {
+            _state.update {
+                it.copy(errorMessage = "This video could not be opened. It may have been moved or deleted.")
+            }
+            return
+        }
+        val queue = _state.value.queue
+        val existingIdx = queue.indexOfFirst { it.mediaKey == item.mediaKey }
+        if (existingIdx >= 0) {
+            jumpToQueueIndex(existingIdx)
+        } else {
+            playFromLibrary(
+                selected = item,
+                eligiblePool = fallbackPool,
+                smartShuffle = _state.value.shuffleEnabled,
+                openAsAudioMode = false
+            )
         }
     }
 
@@ -292,23 +378,23 @@ class PlaybackController(
         val current = queue[idx]
         val before = queue.subList(0, idx)
         val after = queue.subList(idx + 1, queue.size)
-        val newAfter = if (nextShuffle) after.shuffled() else after
-        val updatedQueue = before + current + newAfter
+        val updatedQueue = QueueShuffleHelper.buildUpcomingQueue(
+            current = current,
+            before = before,
+            currentAfter = after,
+            originalPool = originalOrderedPool,
+            shuffleEnabled = nextShuffle
+        )
+        val newAfter = updatedQueue.subList(idx + 1, updatedQueue.size)
 
         _state.update { it.copy(shuffleEnabled = nextShuffle, queue = updatedQueue) }
         withController { mc ->
-            val pos = mc.currentPosition
-            val wasPlaying = mc.isPlaying
-            // Keep current item untouched; replace items after current index without interrupting playback
+            // Keep current item untouched; replace only upcoming items after current index
             if (mc.mediaItemCount > idx + 1) {
                 mc.removeMediaItems(idx + 1, mc.mediaItemCount)
             }
             if (newAfter.isNotEmpty()) {
                 mc.addMediaItems(newAfter.map { toMedia3Item(it) })
-            }
-            if (wasPlaying && !mc.isPlaying) {
-                mc.seekTo(idx, pos)
-                mc.play()
             }
         }
     }
@@ -457,6 +543,7 @@ class PlaybackController(
             it.copy(
                 displayMode = PlayerDisplayMode.MINI_PLAYER,
                 preferAudioModeOnExpand = wasAudio || it.currentItem?.type == MediaType.AUDIO,
+                isFullscreen = false,
                 isControlsLocked = false
             )
         }
@@ -600,11 +687,25 @@ class PlaybackController(
                             currentIndex = idx,
                             currentItem = item,
                             durationMs = item.durationMs,
+                            videoWidth = item.width,
+                            videoHeight = item.height,
                             currentPositionMs = mc.currentPosition.coerceAtLeast(0L)
                         )
                     }
                     scope.launch {
                         libraryRepository.updatePlaybackProgress(item.mediaKey, 0L, markPlayed = true)
+                        saveLastWatchedSnapshot(item, 0L)
+                    }
+                }
+            }
+
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                if (videoSize.width > 0 && videoSize.height > 0) {
+                    _state.update {
+                        it.copy(
+                            videoWidth = videoSize.width,
+                            videoHeight = videoSize.height
+                        )
                     }
                 }
             }
@@ -727,10 +828,26 @@ class PlaybackController(
     }
 
     private fun persistPositionForCurrent(pos: Long) {
-        val key = _state.value.currentItem?.mediaKey ?: return
+        val current = _state.value.currentItem ?: return
+        val dur = _state.value.durationMs.takeIf { it > 0L } ?: current.durationMs
         scope.launch {
-            libraryRepository.updatePlaybackProgress(key, pos, markPlayed = false)
+            libraryRepository.updatePlaybackProgress(current.mediaKey, pos, markPlayed = false)
+            saveLastWatchedSnapshot(current.copy(durationMs = dur), pos)
         }
+    }
+
+    private suspend fun saveLastWatchedSnapshot(item: MediaItemModel, posMs: Long) {
+        if (item.type != MediaType.VIDEO) return
+        settingsRepository?.updateLastWatched(
+            LastWatchedMediaSnapshot(
+                mediaKey = item.mediaKey,
+                contentUri = item.contentUri,
+                title = item.title,
+                positionMs = posMs.coerceAtLeast(0L),
+                durationMs = item.durationMs,
+                updatedAtMs = System.currentTimeMillis()
+            )
+        )
     }
 
     private fun toMedia3Item(item: MediaItemModel): MediaItem {

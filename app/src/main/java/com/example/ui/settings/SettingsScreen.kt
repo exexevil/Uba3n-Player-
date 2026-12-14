@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayCircle
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -65,11 +66,14 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.domain.model.MediaItemModel
+import com.example.domain.model.MediaType
 import com.example.domain.model.VideoAspectRatioMode
 import com.example.ui.LuminaViewModel
 import com.example.ui.components.GlassChip
 import com.example.ui.components.GlassIconButton
 import com.example.ui.components.GlassSurface
+import com.example.ui.miniplayer.AudioMiniPlayer
 import com.example.ui.theme.LocalGlassTokens
 
 enum class SettingsDestination(val title: String) {
@@ -77,6 +81,7 @@ enum class SettingsDestination(val title: String) {
     APPEARANCE("Themes & Glass"),
     AMBIENT("Ambient Lighting"),
     VIDEO_PLAYER("Video Player"),
+    ACTION_BAR("Playback Action Bar"),
     MINI_PLAYER("Mini-Player"),
     AUDIO_MODE("Audio Mode"),
     SUBTITLES("Subtitles"),
@@ -134,6 +139,7 @@ fun SettingsScreen(
             )
             SettingsDestination.APPEARANCE -> ThemeCustomizationScreen(viewModel, bottomContentPadding)
             SettingsDestination.AMBIENT -> AmbientCustomizationScreen(viewModel, bottomContentPadding)
+            SettingsDestination.ACTION_BAR -> ActionBarCustomizationScreen(viewModel, bottomContentPadding)
             SettingsDestination.MINI_PLAYER -> MiniPlayerCustomizationScreen(viewModel, bottomContentPadding)
             SettingsDestination.NAVIGATION -> NavBarCustomizationScreen(viewModel, bottomContentPadding)
             SettingsDestination.VIDEO_PLAYER -> VideoPlayerSettingsView(viewModel, bottomContentPadding)
@@ -155,8 +161,9 @@ private fun SettingsHubList(
         Triple(SettingsDestination.APPEARANCE, Icons.Rounded.Palette, "7 glass presets, custom accents & transparency"),
         Triple(SettingsDestination.AMBIENT, Icons.Rounded.AutoAwesome, "Dynamic thumbnail glow, blur, spread & live preview"),
         Triple(SettingsDestination.VIDEO_PLAYER, Icons.Rounded.PlayCircle, "Aspect ratio, smart shuffle, gestures & PiP"),
-        Triple(SettingsDestination.MINI_PLAYER, Icons.Rounded.PictureInPictureAlt, "Size, corner radius, progress bar & position"),
-        Triple(SettingsDestination.AUDIO_MODE, Icons.Rounded.Headphones, "Rotating artwork, ambient backdrop & background play"),
+        Triple(SettingsDestination.ACTION_BAR, Icons.Rounded.Tune, "Reorder, toggle, glow, blur & pill sizing"),
+        Triple(SettingsDestination.MINI_PLAYER, Icons.Rounded.PictureInPictureAlt, "Layout, border, cross-app overlay & live preview"),
+        Triple(SettingsDestination.AUDIO_MODE, Icons.Rounded.Headphones, "Vinyl artwork, ambient backdrop & Audio Mini-Player"),
         Triple(SettingsDestination.SUBTITLES, Icons.Rounded.ClosedCaption, "Style, timing delay & OpenSubtitles API key"),
         Triple(SettingsDestination.LIBRARY, Icons.Rounded.VideoLibrary, "Card density, badges & hidden media management"),
         Triple(SettingsDestination.NAVIGATION, Icons.Rounded.Navigation, "Floating glass bar style, blur & indicators"),
@@ -302,8 +309,22 @@ private fun VideoPlayerSettingsView(viewModel: LuminaViewModel, bottomContentPad
 
 @Composable
 private fun AudioModeSettingsView(viewModel: LuminaViewModel, bottomContentPadding: Dp) {
+    val tokens = LocalGlassTokens.current
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val a = settings.audioModePrefs
+    val sampleTrack = remember {
+        MediaItemModel(
+            id = 0L,
+            mediaKey = "audio_preview",
+            contentUri = "",
+            type = MediaType.AUDIO,
+            title = "Midnight Synthwave",
+            displayName = "midnight_synth.mp3",
+            artist = "Lumina Audio Engine",
+            durationMs = 215_000L
+        )
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -312,6 +333,22 @@ private fun AudioModeSettingsView(viewModel: LuminaViewModel, bottomContentPaddi
             .padding(bottom = bottomContentPadding + 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        Text("Live Audio Mini-Player Preview", style = MaterialTheme.typography.titleSmall, color = tokens.textPrimary)
+        AudioMiniPlayer(
+            item = sampleTrack,
+            isPlaying = true,
+            positionMs = 82_000L,
+            durationMs = 215_000L,
+            prefs = a,
+            ambientConfig = settings.ambient,
+            ambientEngine = viewModel.ambientEngine,
+            onExpand = {},
+            onTogglePlayPause = {},
+            onPrevious = {},
+            onNext = {},
+            onClose = {}
+        )
+
         SettingsToggleCard(
             title = "Rotating Vinyl Artwork",
             subtitle = "Spin artwork disc smoothly while playing in Audio Mode",
@@ -329,6 +366,72 @@ private fun AudioModeSettingsView(viewModel: LuminaViewModel, bottomContentPaddi
             subtitle = "Quick speed selector inside Audio Mode controls",
             checked = a.showPlaybackSpeedChip,
             onCheckedChange = { viewModel.updateAudioModePrefs(a.copy(showPlaybackSpeedChip = it)) }
+        )
+
+        Text("Audio Mini-Player Customization", style = MaterialTheme.typography.titleSmall, color = tokens.textPrimary)
+        GlassSurface(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Height: ${a.miniPlayerHeightDp.toInt()} dp", color = tokens.textPrimary)
+                Slider(
+                    value = a.miniPlayerHeightDp,
+                    onValueChange = { viewModel.updateAudioModePrefs(a.copy(miniPlayerHeightDp = it)) },
+                    valueRange = 56f..92f
+                )
+                Text("Corner Radius: ${a.miniPlayerCornerRadiusDp.toInt()} dp", color = tokens.textPrimary)
+                Slider(
+                    value = a.miniPlayerCornerRadiusDp,
+                    onValueChange = { viewModel.updateAudioModePrefs(a.copy(miniPlayerCornerRadiusDp = it)) },
+                    valueRange = 12f..36f
+                )
+                Text("Glass Transparency: ${(a.miniPlayerTransparency * 100).toInt()}%", color = tokens.textPrimary)
+                Slider(
+                    value = a.miniPlayerTransparency,
+                    onValueChange = { viewModel.updateAudioModePrefs(a.copy(miniPlayerTransparency = it)) },
+                    valueRange = 0.08f..0.60f
+                )
+                Text("Glass Blur: ${a.miniPlayerBlurDp.toInt()} dp", color = tokens.textPrimary)
+                Slider(
+                    value = a.miniPlayerBlurDp,
+                    onValueChange = { viewModel.updateAudioModePrefs(a.copy(miniPlayerBlurDp = it)) },
+                    valueRange = 0f..36f
+                )
+            }
+        }
+        SettingsToggleCard(
+            title = "Compact Audio Mini-Player Layout",
+            subtitle = "Streamlined bar hiding the dedicated expand icon",
+            checked = a.miniPlayerCompactLayout,
+            onCheckedChange = { viewModel.updateAudioModePrefs(a.copy(miniPlayerCompactLayout = it)) }
+        )
+        SettingsToggleCard(
+            title = "Show Artwork in Mini-Player",
+            subtitle = "Display album art or video frame in Audio Mini-Player",
+            checked = a.miniPlayerShowArtwork,
+            onCheckedChange = { viewModel.updateAudioModePrefs(a.copy(miniPlayerShowArtwork = it)) }
+        )
+        SettingsToggleCard(
+            title = "Spinning Mini Artwork",
+            subtitle = "Rotate circular vinyl artwork while audio plays",
+            checked = a.miniPlayerSpinArtwork,
+            onCheckedChange = { viewModel.updateAudioModePrefs(a.copy(miniPlayerSpinArtwork = it)) }
+        )
+        SettingsToggleCard(
+            title = "Show Next / Previous Controls",
+            subtitle = "Quick track skipping directly from Audio Mini-Player",
+            checked = a.miniPlayerShowNextPrev,
+            onCheckedChange = { viewModel.updateAudioModePrefs(a.copy(miniPlayerShowNextPrev = it)) }
+        )
+        SettingsToggleCard(
+            title = "Show Progress Indicator",
+            subtitle = "Ambient gradient progress line at the bottom edge",
+            checked = a.miniPlayerShowProgress,
+            onCheckedChange = { viewModel.updateAudioModePrefs(a.copy(miniPlayerShowProgress = it)) }
+        )
+        SettingsToggleCard(
+            title = "Ambient Accent Border",
+            subtitle = "Glow border synced to active track colors",
+            checked = a.miniPlayerAccentBorder,
+            onCheckedChange = { viewModel.updateAudioModePrefs(a.copy(miniPlayerAccentBorder = it)) }
         )
     }
 }

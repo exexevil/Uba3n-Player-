@@ -10,10 +10,12 @@ import com.example.domain.model.AmbientLightingConfig
 import com.example.domain.model.AudioModePreferences
 import com.example.domain.model.GlassThemeConfig
 import com.example.domain.model.GlassThemePreset
+import com.example.domain.model.LastWatchedMediaSnapshot
 import com.example.domain.model.LibraryPreferences
 import com.example.domain.model.LuminaSettingsSnapshot
 import com.example.domain.model.MiniPlayerConfig
 import com.example.domain.model.NavBarConfig
+import com.example.domain.model.PlaybackActionBarConfig
 import com.example.domain.model.PlayerPreferences
 import com.example.domain.model.SubtitleStyleConfig
 import kotlinx.coroutines.flow.Flow
@@ -39,6 +41,8 @@ class SettingsRepository(private val context: Context) {
         val PLAYER_PREFS = stringPreferencesKey("player_prefs_json")
         val AUDIO_MODE_PREFS = stringPreferencesKey("audio_mode_prefs_json")
         val LIBRARY_PREFS = stringPreferencesKey("library_prefs_json")
+        val ACTION_BAR = stringPreferencesKey("action_bar_json")
+        val LAST_WATCHED = stringPreferencesKey("last_watched_json")
         val OPENSUBTITLES_KEY = stringPreferencesKey("opensubtitles_api_key")
         val DRIVE_EMAIL = stringPreferencesKey("drive_account_email")
     }
@@ -53,9 +57,14 @@ class SettingsRepository(private val context: Context) {
             playerPrefs = decodeOrDefault(prefs[Keys.PLAYER_PREFS], PlayerPreferences()),
             audioModePrefs = decodeOrDefault(prefs[Keys.AUDIO_MODE_PREFS], AudioModePreferences()),
             libraryPrefs = decodeOrDefault(prefs[Keys.LIBRARY_PREFS], LibraryPreferences()),
+            actionBar = decodeOrDefault(prefs[Keys.ACTION_BAR], PlaybackActionBarConfig()),
             openSubtitlesApiKey = prefs[Keys.OPENSUBTITLES_KEY].orEmpty(),
             driveAccountEmail = prefs[Keys.DRIVE_EMAIL].orEmpty()
         )
+    }
+
+    val lastWatchedFlow: Flow<LastWatchedMediaSnapshot> = context.luminaDataStore.data.map { prefs ->
+        decodeOrDefault(prefs[Keys.LAST_WATCHED], LastWatchedMediaSnapshot())
     }
 
     suspend fun getSnapshot(): LuminaSettingsSnapshot = settingsFlow.first()
@@ -96,6 +105,14 @@ class SettingsRepository(private val context: Context) {
         context.luminaDataStore.edit { it[Keys.LIBRARY_PREFS] = json.encodeToString(config) }
     }
 
+    suspend fun updateActionBar(config: PlaybackActionBarConfig) {
+        context.luminaDataStore.edit { it[Keys.ACTION_BAR] = json.encodeToString(config) }
+    }
+
+    suspend fun updateLastWatched(snapshot: LastWatchedMediaSnapshot) {
+        context.luminaDataStore.edit { it[Keys.LAST_WATCHED] = json.encodeToString(snapshot) }
+    }
+
     suspend fun updateOpenSubtitlesApiKey(apiKey: String) {
         context.luminaDataStore.edit { it[Keys.OPENSUBTITLES_KEY] = apiKey.trim() }
     }
@@ -114,6 +131,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.PLAYER_PREFS] = json.encodeToString(snapshot.playerPrefs)
             prefs[Keys.AUDIO_MODE_PREFS] = json.encodeToString(snapshot.audioModePrefs)
             prefs[Keys.LIBRARY_PREFS] = json.encodeToString(snapshot.libraryPrefs)
+            prefs[Keys.ACTION_BAR] = json.encodeToString(snapshot.actionBar)
             if (snapshot.openSubtitlesApiKey.isNotBlank()) {
                 prefs[Keys.OPENSUBTITLES_KEY] = snapshot.openSubtitlesApiKey
             }

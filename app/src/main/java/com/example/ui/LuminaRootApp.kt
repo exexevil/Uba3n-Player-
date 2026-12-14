@@ -3,8 +3,12 @@ package com.example.ui
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
@@ -32,12 +36,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ambient.AmbientPalette
 import com.example.ambient.rememberMediaAmbientPalette
 import com.example.ambient.rememberResolvedAmbientColors
+import com.example.domain.model.MediaType
+import com.example.domain.model.MiniPlayerAnimationStyle
+import com.example.domain.model.MiniPlayerLayoutMode
 import com.example.playback.PlayerDisplayMode
 import com.example.ui.audio.AudioScreen
 import com.example.ui.components.AddToPlaylistDialog
@@ -45,8 +52,8 @@ import com.example.ui.components.FloatingGlassNavBar
 import com.example.ui.components.GlassNavigationRail
 import com.example.ui.components.LuminaTab
 import com.example.ui.components.MediaFileInfoDialog
-import com.example.ui.components.requiredMediaPermissions
 import com.example.ui.library.LibraryScreen
+import com.example.ui.miniplayer.AudioMiniPlayer
 import com.example.ui.miniplayer.FloatingMiniPlayer
 import com.example.ui.player.AudioModeScreen
 import com.example.ui.player.QueueBottomSheet
@@ -70,6 +77,8 @@ fun LuminaRootApp(viewModel: LuminaViewModel) {
     val infoDialogTarget by viewModel.infoDialogTarget.collectAsStateWithLifecycle()
     val snackbarMsg by viewModel.snackbarMessage.collectAsStateWithLifecycle()
     val permissions by viewModel.permissionsState.collectAsStateWithLifecycle()
+    val showOverlayDialog by viewModel.showOverlayPermissionDialog.collectAsStateWithLifecycle()
+    val context = LocalContext.current
 
     var headerAmbientPalette by remember { mutableStateOf(AmbientPalette.Default) }
     var showQueueSheet by remember { mutableStateOf(false) }
@@ -140,10 +149,18 @@ fun LuminaRootApp(viewModel: LuminaViewModel) {
             themeConfig = settings.theme
         )
 
+        val currentItem = playbackState.currentItem
         val showMiniPlayer = playbackState.displayMode == PlayerDisplayMode.MINI_PLAYER &&
-            playbackState.currentItem != null
+            currentItem != null
+        val isAudioMini = currentItem != null &&
+            (playbackState.preferAudioModeOnExpand || currentItem.type == MediaType.AUDIO)
         val miniBarExtraHeight = if (showMiniPlayer) {
-            (settings.miniPlayer.heightDp * settings.miniPlayer.sizeScale + 18f).dp
+            if (isAudioMini) {
+                (settings.audioModePrefs.miniPlayerHeightDp + 18f).dp
+            } else {
+                val expandBoost = if (settings.miniPlayer.layoutMode == MiniPlayerLayoutMode.EXPANDED) 24f else 0f
+                (settings.miniPlayer.heightDp * settings.miniPlayer.sizeScale + expandBoost + 18f).dp
+            }
         } else 0.dp
 
         BoxWithConstraints(
@@ -201,25 +218,62 @@ fun LuminaRootApp(viewModel: LuminaViewModel) {
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
                     ) {
+                        val miniEnter = when (settings.miniPlayer.animationStyle) {
+                            MiniPlayerAnimationStyle.SPRING_FLOAT -> slideInVertically(
+                                initialOffsetY = { it / 2 },
+                                animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f)
+                            ) + fadeIn()
+                            MiniPlayerAnimationStyle.SLIDE_SMOOTH -> slideInVertically(
+                                initialOffsetY = { it },
+                                animationSpec = tween(220)
+                            ) + fadeIn()
+                            MiniPlayerAnimationStyle.SCALE_FADE -> scaleIn(initialScale = 0.88f) + fadeIn()
+                        }
+                        val miniExit = when (settings.miniPlayer.animationStyle) {
+                            MiniPlayerAnimationStyle.SPRING_FLOAT,
+                            MiniPlayerAnimationStyle.SLIDE_SMOOTH -> slideOutVertically(targetOffsetY = { it / 2 }) + fadeOut()
+                            MiniPlayerAnimationStyle.SCALE_FADE -> scaleOut(targetScale = 0.88f) + fadeOut()
+                        }
+
                         AnimatedVisibility(
                             visible = showMiniPlayer,
-                            enter = slideInVertically(initialOffsetY = { it / 2 }) + fadeIn(),
-                            exit = slideOutVertically(targetOffsetY = { it / 2 }) + fadeOut()
+                            enter = miniEnter,
+                            exit = miniExit
                         ) {
                             playbackState.currentItem?.let { current ->
                                 Column {
-                                    FloatingMiniPlayer(
-                                        item = current,
-                                        isPlaying = playbackState.isPlaying,
-                                        positionMs = playbackState.currentPositionMs,
-                                        durationMs = playbackState.durationMs,
-                                        config = settings.miniPlayer,
-                                        ambientConfig = settings.ambient,
-                                        ambientEngine = viewModel.ambientEngine,
-                                        onExpand = { viewModel.playback.expandFromMiniPlayer() },
-                                        onTogglePlayPause = { viewModel.playback.togglePlayPause() },
-                                        onClose = { viewModel.playback.closeMiniPlayer() }
-                                    )
+                                    if (isAudioMini) {
+                                        AudioMiniPlayer(
+                                            item = current,
+                                            isPlaying = playbackState.isPlaying,
+                                            positionMs = playbackState.currentPositionMs,
+                                            durationMs = playbackState.durationMs,
+                                            prefs = settings.audioModePrefs,
+                                            ambientConfig = settings.ambient,
+                                            ambientEngine = viewModel.ambientEngine,
+                                            onExpand = { viewModel.playback.expandFromMiniPlayer() },
+                                            onTogglePlayPause = { viewModel.playback.togglePlayPause() },
+                                            onPrevious = { viewModel.playback.previousTrack() },
+                                            onNext = { viewModel.playback.nextTrack() },
+                                            onClose = { viewModel.playback.closeMiniPlayer() }
+                                        )
+                                    } else {
+                                        FloatingMiniPlayer(
+                                            item = current,
+                                            isPlaying = playbackState.isPlaying,
+                                            positionMs = playbackState.currentPositionMs,
+                                            durationMs = playbackState.durationMs,
+                                            config = settings.miniPlayer,
+                                            ambientConfig = settings.ambient,
+                                            ambientEngine = viewModel.ambientEngine,
+                                            onExpand = { viewModel.playback.expandFromMiniPlayer() },
+                                            onTogglePlayPause = { viewModel.playback.togglePlayPause() },
+                                            onClose = { viewModel.playback.closeMiniPlayer() },
+                                            onPrevious = { viewModel.playback.previousTrack() },
+                                            onNext = { viewModel.playback.nextTrack() },
+                                            onFloatOverApps = { viewModel.requestCrossAppFloatingOverlay() }
+                                        )
+                                    }
                                     Spacer(modifier = Modifier.height(6.dp))
                                 }
                             }
@@ -332,6 +386,37 @@ fun LuminaRootApp(viewModel: LuminaViewModel) {
                 confirmButton = {
                     TextButton(onClick = { viewModel.playback.clearError() }) {
                         Text("OK")
+                    }
+                }
+            )
+        }
+
+        if (showOverlayDialog) {
+            AlertDialog(
+                onDismissRequest = { viewModel.dismissOverlayPermissionDialog(grantedNavigationStarted = false) },
+                title = { Text("Allow Floating Video Overlay") },
+                text = {
+                    Text(
+                        "Lumina uses Android's \"Display over other apps\" permission to keep a draggable mini video window floating above other apps when you switch away. You can revoke this anytime in Settings."
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            viewModel.dismissOverlayPermissionDialog(grantedNavigationStarted = true)
+                            runCatching {
+                                context.startActivity(viewModel.overlayManager.buildOverlayPermissionIntent())
+                            }
+                        }
+                    ) {
+                        Text("Open Settings")
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = { viewModel.dismissOverlayPermissionDialog(grantedNavigationStarted = false) }
+                    ) {
+                        Text("Not Now")
                     }
                 }
             )
