@@ -49,6 +49,15 @@ fun VideoGestureOverlay(
     val latestSpeed by rememberUpdatedState(currentSpeed)
     val latestSwipeLegacy by rememberUpdatedState(legacySwipeEnabled)
     val latestDoubleTapLegacy by rememberUpdatedState(legacyDoubleTapSec)
+    val latestDispatchAction by rememberUpdatedState(onDispatchAction)
+    val latestBrightnessDrag by rememberUpdatedState(onBrightnessDrag)
+    val latestVolumeDrag by rememberUpdatedState(onVolumeDrag)
+    val latestScrubPreview by rememberUpdatedState(onScrubSeekPreview)
+    val latestScrubCommit by rememberUpdatedState(onScrubSeekCommit)
+    val latestTempSpeedChange by rememberUpdatedState(onTempSpeedChange)
+    val latestPinchZoom by rememberUpdatedState(onPinchZoom)
+    val latestCenterVerticalDrag by rememberUpdatedState(onCenterVerticalDrag)
+    val latestCenterVerticalDragEnd by rememberUpdatedState(onCenterVerticalDragEnd)
 
     var isMultiAxisDragging by remember { mutableStateOf(false) }
 
@@ -59,9 +68,9 @@ fun VideoGestureOverlay(
                     onTap = {
                         val tapRule = latestGestures.ruleFor(GestureId.VIDEO_SINGLE_TAP)
                         if (latestGestures.masterEnabled && tapRule.enabled && !latestLocked) {
-                            onDispatchAction(tapRule.action, tapRule, 0f)
+                            latestDispatchAction(tapRule.action, tapRule, 0f)
                         } else {
-                            onDispatchAction(GestureAction.TOGGLE_CONTROLS, tapRule, 0f)
+                            latestDispatchAction(GestureAction.TOGGLE_CONTROLS, tapRule, 0f)
                         }
                     },
                     onDoubleTap = { offset ->
@@ -78,13 +87,13 @@ fun VideoGestureOverlay(
                             val effectiveRule = if (rule.seekSeconds <= 0) {
                                 rule.copy(seekDurationSec = latestDoubleTapLegacy)
                             } else rule
-                            onDispatchAction(effectiveRule.action, effectiveRule, 0f)
+                            latestDispatchAction(effectiveRule.action, effectiveRule, 0f)
                         } else if (!latestGestures.masterEnabled && latestSwipeLegacy) {
                             val sec = latestDoubleTapLegacy
                             if (nx < 0.5f) {
-                                onDispatchAction(GestureAction.SEEK_BACKWARD, rule.copy(seekDurationSec = sec), -1f)
+                                latestDispatchAction(GestureAction.SEEK_BACKWARD, rule.copy(seekDurationSec = sec), -1f)
                             } else {
-                                onDispatchAction(GestureAction.SEEK_FORWARD, rule.copy(seekDurationSec = sec), 1f)
+                                latestDispatchAction(GestureAction.SEEK_FORWARD, rule.copy(seekDurationSec = sec), 1f)
                             }
                         }
                     },
@@ -106,7 +115,7 @@ fun VideoGestureOverlay(
                                 if (!isMultiAxisDragging) {
                                     speedBoostApplied = true
                                     val boost = speedRule.longPressSpeedMultiplier.coerceIn(1.25f, 3.0f)
-                                    onTempSpeedChange(boost, if (speedRule.visualFeedback) "${boost}x Speed" else null)
+                                    latestTempSpeedChange(boost, if (speedRule.visualFeedback) "${boost}x Speed" else null)
                                 }
                             }
                             try {
@@ -114,7 +123,7 @@ fun VideoGestureOverlay(
                             } finally {
                                 boostJob.cancel()
                                 if (speedBoostApplied) {
-                                    onTempSpeedChange(originalSpeed, if (speedRule.visualFeedback) "${originalSpeed}x Speed" else null)
+                                    latestTempSpeedChange(originalSpeed, if (speedRule.visualFeedback) "${originalSpeed}x Speed" else null)
                                 }
                             }
                         }
@@ -134,7 +143,7 @@ fun VideoGestureOverlay(
                         if (!latestLocked && latestGestures.masterEnabled) {
                             val rule = latestGestures.ruleFor(GestureId.VIDEO_TWO_FINGER_TAP)
                             if (rule.enabled) {
-                                onDispatchAction(rule.action, rule, 0f)
+                                latestDispatchAction(rule.action, rule, 0f)
                             }
                         }
                     },
@@ -142,7 +151,7 @@ fun VideoGestureOverlay(
                         if (!latestLocked && latestGestures.masterEnabled) {
                             val rule = latestGestures.ruleFor(GestureId.VIDEO_PINCH_ZOOM)
                             if (rule.enabled && rule.action == GestureAction.ZOOM_VIDEO) {
-                                onPinchZoom(zoomFactor, rule.visualFeedback)
+                                latestPinchZoom(zoomFactor, rule.visualFeedback)
                             }
                         }
                     },
@@ -165,7 +174,7 @@ fun VideoGestureOverlay(
                             val deltaMs = ((totalDxPx / w) * spanMs * rule.sensitivity).toLong()
                             scrubTargetMs = (scrubStartMs + deltaMs).coerceIn(0L, scrubDurationMs)
                             val deltaSec = ((scrubTargetMs - scrubStartMs) / 1000L).toInt()
-                            onScrubSeekPreview(scrubTargetMs, deltaSec, rule.visualFeedback)
+                            latestScrubPreview(scrubTargetMs, deltaSec, rule.visualFeedback)
                         }
                     },
                     onVerticalDrag = { deltaYPx, totalDyPx ->
@@ -180,11 +189,11 @@ fun VideoGestureOverlay(
                         when {
                             startXFrac <= 0.30f && (latestGestures.masterEnabled && leftRule.enabled) -> {
                                 when (leftRule.action) {
-                                    GestureAction.ADJUST_BRIGHTNESS -> onBrightnessDrag(
+                                    GestureAction.ADJUST_BRIGHTNESS -> latestBrightnessDrag(
                                         normalizedDelta * leftRule.sensitivity,
                                         leftRule.visualFeedback
                                     )
-                                    GestureAction.ADJUST_VOLUME -> onVolumeDrag(
+                                    GestureAction.ADJUST_VOLUME -> latestVolumeDrag(
                                         normalizedDelta * leftRule.sensitivity,
                                         leftRule.visualFeedback
                                     )
@@ -193,11 +202,11 @@ fun VideoGestureOverlay(
                             }
                             startXFrac >= 0.70f && (latestGestures.masterEnabled && rightRule.enabled) -> {
                                 when (rightRule.action) {
-                                    GestureAction.ADJUST_VOLUME -> onVolumeDrag(
+                                    GestureAction.ADJUST_VOLUME -> latestVolumeDrag(
                                         normalizedDelta * rightRule.sensitivity,
                                         rightRule.visualFeedback
                                     )
-                                    GestureAction.ADJUST_BRIGHTNESS -> onBrightnessDrag(
+                                    GestureAction.ADJUST_BRIGHTNESS -> latestBrightnessDrag(
                                         normalizedDelta * rightRule.sensitivity,
                                         rightRule.visualFeedback
                                     )
@@ -205,13 +214,13 @@ fun VideoGestureOverlay(
                                 }
                             }
                             startXFrac in 0.25f..0.75f -> {
-                                onCenterVerticalDrag(verticalCumulativeY)
+                                latestCenterVerticalDrag(verticalCumulativeY)
                             }
                             !latestGestures.masterEnabled && latestSwipeLegacy -> {
                                 if (startXFrac < 0.5f) {
-                                    onBrightnessDrag(normalizedDelta, true)
+                                    latestBrightnessDrag(normalizedDelta, true)
                                 } else {
-                                    onVolumeDrag(normalizedDelta, true)
+                                    latestVolumeDrag(normalizedDelta, true)
                                 }
                             }
                         }
@@ -222,20 +231,27 @@ fun VideoGestureOverlay(
                             if (activeKind == DetectedGestureKind.HORIZONTAL_DRAG && latestGestures.masterEnabled) {
                                 val scrubRule = latestGestures.ruleFor(GestureId.VIDEO_HORIZONTAL_SCRUB)
                                 if (scrubRule.enabled && scrubRule.action == GestureAction.SCRUB_SEEK) {
-                                    onScrubSeekCommit(scrubTargetMs)
+                                    latestScrubCommit(scrubTargetMs)
                                 }
                             } else if (activeKind == DetectedGestureKind.VERTICAL_DRAG && startXFrac in 0.25f..0.75f) {
                                 val upRule = latestGestures.ruleFor(GestureId.VIDEO_SWIPE_UP)
                                 val downRule = latestGestures.ruleFor(GestureId.VIDEO_SWIPE_DOWN)
-                                onCenterVerticalDragEnd(totalDyPx, velocityY, upRule, downRule)
+                                latestCenterVerticalDragEnd(totalDyPx, velocityY, upRule, downRule)
                             } else {
-                                onCenterVerticalDragEnd(
+                                latestCenterVerticalDragEnd(
                                     0f,
                                     0f,
                                     latestGestures.ruleFor(GestureId.VIDEO_SWIPE_UP),
                                     latestGestures.ruleFor(GestureId.VIDEO_SWIPE_DOWN)
                                 )
                             }
+                        } else {
+                            latestCenterVerticalDragEnd(
+                                0f,
+                                0f,
+                                latestGestures.ruleFor(GestureId.VIDEO_SWIPE_UP),
+                                latestGestures.ruleFor(GestureId.VIDEO_SWIPE_DOWN)
+                            )
                         }
                         activeKind = DetectedGestureKind.NONE
                     }

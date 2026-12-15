@@ -22,6 +22,7 @@ import com.example.domain.model.PlaybackActionBarConfig
 import com.example.domain.model.PlayerPreferences
 import com.example.domain.model.StartupAnimationConfig
 import com.example.domain.model.SubtitleStyleConfig
+import com.example.domain.model.SystemUiPreferences
 import com.example.domain.model.VideoPlayerCustomizationConfig
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -48,6 +49,7 @@ class SettingsRepository(private val context: Context) {
         val PERFORMANCE = stringPreferencesKey("performance_json")
         val APP_ICON = stringPreferencesKey("app_icon_variant")
         val LIBRARY_PREFS = stringPreferencesKey("library_prefs_json")
+        val SYSTEM_UI = stringPreferencesKey("system_ui_prefs_json")
         val ACTION_BAR = stringPreferencesKey("action_bar_json")
         val GESTURES = stringPreferencesKey("gestures_json")
         val VIDEO_PLAYER_CUSTOM = stringPreferencesKey("video_player_customization_json")
@@ -69,6 +71,7 @@ class SettingsRepository(private val context: Context) {
             performance = decodeOrDefault(prefs[Keys.PERFORMANCE], PerformancePreferences()),
             appIcon = decodeEnumOrDefault(prefs[Keys.APP_ICON], AppIconVariant.ORIGINAL),
             libraryPrefs = decodeOrDefault(prefs[Keys.LIBRARY_PREFS], LibraryPreferences()),
+            systemUiPrefs = decodeOrDefault(prefs[Keys.SYSTEM_UI], SystemUiPreferences()),
             actionBar = decodeOrDefault(prefs[Keys.ACTION_BAR], PlaybackActionBarConfig()),
             gestures = decodeOrDefault(prefs[Keys.GESTURES], GesturePreferencesConfig()),
             videoPlayerCustomization = decodeOrDefault(
@@ -134,6 +137,10 @@ class SettingsRepository(private val context: Context) {
         context.luminaDataStore.edit { it[Keys.LIBRARY_PREFS] = json.encodeToString(config) }
     }
 
+    suspend fun updateSystemUiPrefs(config: SystemUiPreferences) {
+        context.luminaDataStore.edit { it[Keys.SYSTEM_UI] = json.encodeToString(config) }
+    }
+
     suspend fun updateActionBar(config: PlaybackActionBarConfig) {
         context.luminaDataStore.edit { it[Keys.ACTION_BAR] = json.encodeToString(config) }
     }
@@ -178,6 +185,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.PERFORMANCE] = json.encodeToString(snapshot.performance)
             prefs[Keys.APP_ICON] = snapshot.appIcon.name
             prefs[Keys.LIBRARY_PREFS] = json.encodeToString(snapshot.libraryPrefs)
+            prefs[Keys.SYSTEM_UI] = json.encodeToString(snapshot.systemUiPrefs)
             prefs[Keys.ACTION_BAR] = json.encodeToString(snapshot.actionBar)
             prefs[Keys.GESTURES] = json.encodeToString(snapshot.gestures)
             prefs[Keys.VIDEO_PLAYER_CUSTOM] = json.encodeToString(snapshot.videoPlayerCustomization.normalized())

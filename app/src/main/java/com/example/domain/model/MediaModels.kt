@@ -89,6 +89,7 @@ fun formatFileSize(bytes: Long): String {
     }
 }
 
+@Serializable
 enum class MediaSortOption(val label: String) {
     NAME_ASC("Name (A–Z)"),
     DATE_DESC("Date Added"),

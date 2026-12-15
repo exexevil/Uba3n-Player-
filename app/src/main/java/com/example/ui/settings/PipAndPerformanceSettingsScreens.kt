@@ -1,5 +1,6 @@
 package com.example.ui.settings
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -27,7 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,11 +63,12 @@ fun PipSettingsView(
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val p = settings.playerPrefs
     val systemSupported = PipController.supportsPip(context)
+    val scrollState = rememberSaveable(saver = ScrollState.Saver) { ScrollState(0) }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scrollState)
             .padding(horizontal = 16.dp)
             .padding(bottom = bottomContentPadding + 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -94,7 +95,7 @@ fun PipSettingsView(
                     )
                     Text(
                         text = if (systemSupported) {
-                            "Supported on this device. Switching apps or pressing Home/Back while a video plays seamlessly shrinks playback into an OS PiP window."
+                            "Supported on this device. Switching apps or pressing Home/Recents while a video plays shrinks playback into an OS PiP window; returning re-docks to the in-app mini-player."
                         } else {
                             "Device system reported Picture-in-Picture unsupported; controls remain stored for compatible sessions."
                         },
@@ -113,7 +114,7 @@ fun PipSettingsView(
         )
         SettingsToggleCard(
             title = "Auto-Enter PiP When Leaving App",
-            subtitle = "Automatically launch PiP on Home/Recents/Back while video is actively playing",
+            subtitle = "Automatically launch PiP on Home or Recents while video is actively playing",
             checked = p.autoEnterPip,
             onCheckedChange = { viewModel.updatePlayerPrefs(p.copy(autoEnterPip = it)) }
         )
@@ -178,12 +179,13 @@ fun PerformanceSettingsView(
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val perf = settings.performance
     val startup = settings.startupAnimation
-    var previewStartupOpen by remember { mutableStateOf(false) }
+    var previewStartupOpen by rememberSaveable { mutableStateOf(false) }
+    val scrollState = rememberSaveable(saver = ScrollState.Saver) { ScrollState(0) }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scrollState)
             .padding(horizontal = 16.dp)
             .padding(bottom = bottomContentPadding + 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)

@@ -1,11 +1,13 @@
 package com.example.ui.settings
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -13,16 +15,20 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -39,13 +45,16 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayCircle
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -58,6 +67,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,6 +82,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.domain.model.LibraryPreferences
+import com.example.domain.model.MediaSortOption
 import com.example.domain.model.PlayerOrientationMode
 import com.example.domain.model.VideoAspectRatioMode
 import com.example.ui.LuminaViewModel
@@ -79,6 +91,7 @@ import com.example.ui.components.GlassChip
 import com.example.ui.components.GlassIconButton
 import com.example.ui.components.GlassSurface
 import com.example.ui.theme.LocalGlassTokens
+import kotlin.math.roundToInt
 
 enum class SettingsDestination(val title: String) {
     HUB("Settings"),
@@ -86,6 +99,7 @@ enum class SettingsDestination(val title: String) {
     APP_ICON("App Icon"),
     AMBIENT("Ambient Lighting"),
     NAVIGATION("Navigation Bar"),
+    SYSTEM_UI("Display & System UI"),
     EQUALIZER("Equalizer & Effects"),
     AUDIO_MINI_PLAYER("Audio Mini-Player"),
     AUDIO_MODE("Audio Mode"),
@@ -115,7 +129,8 @@ fun SettingsScreen(
     onConsumedRequestedDestination: () -> Unit = {}
 ) {
     val tokens = LocalGlassTokens.current
-    var destination by remember { mutableStateOf(SettingsDestination.HUB) }
+    var destination by rememberSaveable { mutableStateOf(SettingsDestination.HUB) }
+    val hubListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
 
     LaunchedEffect(requestedDestination) {
         if (requestedDestination != null) {
@@ -131,7 +146,11 @@ fun SettingsScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .windowInsetsPadding(WindowInsets.statusBars)
+            .windowInsetsPadding(
+                WindowInsets.statusBars
+                    .union(WindowInsets.displayCutout)
+                    .only(WindowInsetsSides.Top)
+            )
     ) {
         Row(
             modifier = Modifier
@@ -159,12 +178,14 @@ fun SettingsScreen(
         when (destination) {
             SettingsDestination.HUB -> SettingsHubList(
                 onNavigate = { destination = it },
-                bottomContentPadding = bottomContentPadding
+                bottomContentPadding = bottomContentPadding,
+                listState = hubListState
             )
             SettingsDestination.APPEARANCE -> ThemeCustomizationScreen(viewModel, bottomContentPadding)
             SettingsDestination.APP_ICON -> AppIconSettingsView(viewModel, bottomContentPadding)
             SettingsDestination.AMBIENT -> AmbientCustomizationScreen(viewModel, bottomContentPadding)
             SettingsDestination.NAVIGATION -> NavBarCustomizationScreen(viewModel, bottomContentPadding)
+            SettingsDestination.SYSTEM_UI -> SystemUiSettingsView(viewModel, bottomContentPadding)
             SettingsDestination.EQUALIZER -> EqualizerSettingsView(viewModel, bottomContentPadding)
             SettingsDestination.AUDIO_MINI_PLAYER -> AudioMiniPlayerSettingsView(viewModel, bottomContentPadding)
             SettingsDestination.AUDIO_MODE -> AudioModeSettingsView(
@@ -196,7 +217,8 @@ fun SettingsScreen(
 @Composable
 private fun SettingsHubList(
     onNavigate: (SettingsDestination) -> Unit,
-    bottomContentPadding: Dp
+    bottomContentPadding: Dp,
+    listState: LazyListState
 ) {
     val tokens = LocalGlassTokens.current
     val groups = remember {
@@ -207,7 +229,8 @@ private fun SettingsHubList(
                     Triple(SettingsDestination.APPEARANCE, Icons.Rounded.Palette, "Diablo Crimson + 7 glass presets, accents & blur"),
                     Triple(SettingsDestination.APP_ICON, Icons.Rounded.Apps, "5 custom adaptive launcher icon styles"),
                     Triple(SettingsDestination.AMBIENT, Icons.Rounded.AutoAwesome, "5 curated palettes, dynamic glow, blur & spread"),
-                    Triple(SettingsDestination.NAVIGATION, Icons.Rounded.Navigation, "Reorder tabs, hide tabs, icon styles, height & blur")
+                    Triple(SettingsDestination.NAVIGATION, Icons.Rounded.Navigation, "Reorder tabs, hide tabs, icon styles, height & blur"),
+                    Triple(SettingsDestination.SYSTEM_UI, Icons.Rounded.PhoneAndroid, "System status bar visibility & display insets")
                 )
             ),
             SettingsHubGroup(
@@ -232,7 +255,7 @@ private fun SettingsHubList(
                 items = listOf(
                     Triple(SettingsDestination.GESTURES, Icons.Rounded.TouchApp, "Video, audio, nav bar gestures & conflict detector"),
                     Triple(SettingsDestination.SUBTITLES, Icons.Rounded.ClosedCaption, "Style, timing delay & OpenSubtitles API key"),
-                    Triple(SettingsDestination.LIBRARY, Icons.Rounded.VideoLibrary, "Card layout, metadata & hidden media management"),
+                    Triple(SettingsDestination.LIBRARY, Icons.Rounded.VideoLibrary, "Card layout, sort order, rescan index & hidden media"),
                     Triple(SettingsDestination.PERFORMANCE, Icons.Rounded.Speed, "Animation smoothness, ambient cap & thumbnail cache"),
                     Triple(SettingsDestination.BACKUP, Icons.Rounded.Backup, "Local, SAF & Google Drive settings backup"),
                     Triple(SettingsDestination.ABOUT, Icons.Rounded.Info, "𝑫𝒊𝒂𝒃𝒍𝒐 media engine & architecture")
@@ -242,6 +265,7 @@ private fun SettingsHubList(
     }
 
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
             start = 16.dp,
@@ -328,11 +352,12 @@ private fun VideoPlayerSettingsView(
     val tokens = LocalGlassTokens.current
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val p = settings.playerPrefs
+    val scrollState = rememberSaveable(saver = ScrollState.Saver) { ScrollState(0) }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scrollState)
             .padding(horizontal = 16.dp)
             .padding(bottom = bottomContentPadding + 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -438,11 +463,12 @@ private fun AudioModeSettingsView(
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val a = settings.audioModePrefs
+    val scrollState = rememberSaveable(saver = ScrollState.Saver) { ScrollState(0) }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scrollState)
             .padding(horizontal = 16.dp)
             .padding(bottom = bottomContentPadding + 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -491,21 +517,25 @@ private fun SubtitleSettingsView(viewModel: LuminaViewModel, bottomContentPaddin
     val tokens = LocalGlassTokens.current
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val s = settings.subtitleStyle
-    var apiKeyText by remember(settings.openSubtitlesApiKey) { mutableStateOf(settings.openSubtitlesApiKey) }
+    var apiKeyText by rememberSaveable { mutableStateOf(settings.openSubtitlesApiKey) }
+    var lastLoadedKey by rememberSaveable { mutableStateOf(settings.openSubtitlesApiKey) }
+    LaunchedEffect(settings.openSubtitlesApiKey) {
+        if (settings.openSubtitlesApiKey != lastLoadedKey) {
+            if (apiKeyText == lastLoadedKey) {
+                apiKeyText = settings.openSubtitlesApiKey
+            }
+            lastLoadedKey = settings.openSubtitlesApiKey
+        }
+    }
+    val scrollState = rememberSaveable(saver = ScrollState.Saver) { ScrollState(0) }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp)
-            .padding(bottom = bottomContentPadding + 24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
+    @Composable
+    fun SubtitlePreviewCard() {
         GlassSurface(modifier = Modifier.fillMaxWidth(), strong = true) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(110.dp)
+                    .height(104.dp)
                     .background(Color(0xFF0A0A12))
                     .padding(16.dp),
                 contentAlignment = Alignment.BottomCenter
@@ -528,70 +558,95 @@ private fun SubtitleSettingsView(viewModel: LuminaViewModel, bottomContentPaddin
                 }
             }
         }
+    }
 
-        GlassSurface(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Font Size: ${s.fontSizeSp.toInt()} sp", color = tokens.textPrimary)
-                Slider(
-                    value = s.fontSizeSp,
-                    onValueChange = { viewModel.updateSubtitleStyle(s.copy(fontSizeSp = it)) },
-                    valueRange = 12f..32f
-                )
-                Text("Background Opacity: ${(s.backgroundOpacity * 100).toInt()}%", color = tokens.textPrimary)
-                Slider(
-                    value = s.backgroundOpacity,
-                    onValueChange = { viewModel.updateSubtitleStyle(s.copy(backgroundOpacity = it)) },
-                    valueRange = 0f..0.9f
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Outline / Drop Shadow", color = tokens.textPrimary)
-                    Switch(
-                        checked = s.outlineEnabled,
-                        onCheckedChange = { viewModel.updateSubtitleStyle(s.copy(outlineEnabled = it)) }
-                    )
-                }
-                Text("Text Color", color = tokens.textPrimary)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(
-                        "White" to 0xFFFFFFFFL,
-                        "Yellow" to 0xFFFDE047L,
-                        "Crimson" to 0xFFDC2626L,
-                        "Violet" to 0xFF8B5CF6L
-                    ).forEach { (name, argb) ->
-                        GlassChip(
-                            label = name,
-                            selected = s.textColorArgb == argb,
-                            onClick = { viewModel.updateSubtitleStyle(s.copy(textColorArgb = argb)) }
-                        )
-                    }
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val pinPreview = maxHeight >= 480.dp
+        Column(modifier = Modifier.fillMaxSize()) {
+            if (pinPreview) {
+                Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                    SubtitlePreviewCard()
                 }
             }
-        }
 
-        GlassSurface(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("OpenSubtitles REST API v1", style = MaterialTheme.typography.titleMedium, color = tokens.textPrimary)
-                Text(
-                    "Provide your OpenSubtitles Consumer API Key to enable authenticated online subtitle search & download.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = tokens.textSecondary
-                )
-                OutlinedTextField(
-                    value = apiKeyText,
-                    onValueChange = { apiKeyText = it },
-                    label = { Text("OpenSubtitles API Key") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Button(
-                    onClick = { viewModel.updateOpenSubtitlesApiKey(apiKeyText) },
-                    modifier = Modifier.align(Alignment.End)
-                ) {
-                    Text("Save API Key")
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .verticalScroll(scrollState)
+                    .padding(horizontal = 16.dp)
+                    .padding(top = 6.dp, bottom = bottomContentPadding + 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (!pinPreview) {
+                    SubtitlePreviewCard()
+                }
+
+                GlassSurface(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Font Size: ${s.fontSizeSp.toInt()} sp", color = tokens.textPrimary)
+                        Slider(
+                            value = s.fontSizeSp,
+                            onValueChange = { viewModel.updateSubtitleStyle(s.copy(fontSizeSp = it)) },
+                            valueRange = 12f..32f
+                        )
+                        Text("Background Opacity: ${(s.backgroundOpacity * 100).toInt()}%", color = tokens.textPrimary)
+                        Slider(
+                            value = s.backgroundOpacity,
+                            onValueChange = { viewModel.updateSubtitleStyle(s.copy(backgroundOpacity = it)) },
+                            valueRange = 0f..0.9f
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Outline / Drop Shadow", color = tokens.textPrimary)
+                            Switch(
+                                checked = s.outlineEnabled,
+                                onCheckedChange = { viewModel.updateSubtitleStyle(s.copy(outlineEnabled = it)) }
+                            )
+                        }
+                        Text("Text Color", color = tokens.textPrimary)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(
+                                "White" to 0xFFFFFFFFL,
+                                "Yellow" to 0xFFFDE047L,
+                                "Crimson" to 0xFFDC2626L,
+                                "Violet" to 0xFF8B5CF6L
+                            ).forEach { (name, argb) ->
+                                GlassChip(
+                                    label = name,
+                                    selected = s.textColorArgb == argb,
+                                    onClick = { viewModel.updateSubtitleStyle(s.copy(textColorArgb = argb)) }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                GlassSurface(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("OpenSubtitles REST API v1", style = MaterialTheme.typography.titleMedium, color = tokens.textPrimary)
+                        Text(
+                            "Provide your OpenSubtitles Consumer API Key to enable authenticated online subtitle search & download.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = tokens.textSecondary
+                        )
+                        OutlinedTextField(
+                            value = apiKeyText,
+                            onValueChange = { apiKeyText = it },
+                            label = { Text("OpenSubtitles API Key") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Button(
+                            onClick = { viewModel.updateOpenSubtitlesApiKey(apiKeyText) },
+                            modifier = Modifier.align(Alignment.End)
+                        ) {
+                            Text("Save API Key")
+                        }
+                    }
                 }
             }
         }
@@ -599,47 +654,231 @@ private fun SubtitleSettingsView(viewModel: LuminaViewModel, bottomContentPaddin
 }
 
 @Composable
-private fun LibrarySettingsView(viewModel: LuminaViewModel, bottomContentPadding: Dp) {
+private fun SystemUiSettingsView(viewModel: LuminaViewModel, bottomContentPadding: Dp) {
+    val tokens = LocalGlassTokens.current
     val settings by viewModel.settings.collectAsStateWithLifecycle()
-    val l = settings.libraryPrefs
+    val sys = settings.systemUiPrefs
+    val scrollState = rememberSaveable(saver = ScrollState.Saver) { ScrollState(0) }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scrollState)
             .padding(horizontal = 16.dp)
             .padding(bottom = bottomContentPadding + 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        GlassSurface(modifier = Modifier.fillMaxWidth(), strong = true) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PhoneAndroid,
+                    contentDescription = null,
+                    tint = tokens.primaryAccent
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "System Status Bar & Safe Display",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = tokens.textPrimary
+                    )
+                    Text(
+                        text = if (sys.showSystemStatusBar) {
+                            "Status bar is visible in Library, Settings, and portrait screens. Fullscreen playback hides it automatically."
+                        } else {
+                            "Immersive top edge active: status bar stays hidden across app screens while protecting display cutouts."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tokens.textSecondary
+                    )
+                }
+            }
+        }
+
+        SettingsToggleCard(
+            title = "Show System Status Bar",
+            subtitle = "Display system clock, battery, and notification icons above app headers",
+            checked = sys.showSystemStatusBar,
+            onCheckedChange = {
+                viewModel.updateSystemUiPrefs(sys.copy(showSystemStatusBar = it))
+            },
+            modifier = Modifier.testTag("toggle_system_status_bar")
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LibrarySettingsView(viewModel: LuminaViewModel, bottomContentPadding: Dp) {
+    val tokens = LocalGlassTokens.current
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val filters by viewModel.filters.collectAsStateWithLifecycle()
+    val syncStatus by viewModel.syncStatus.collectAsStateWithLifecycle()
+    val l = settings.libraryPrefs
+    val scrollState = rememberSaveable(saver = ScrollState.Saver) { ScrollState(0) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(scrollState)
+            .padding(horizontal = 16.dp)
+            .padding(bottom = bottomContentPadding + 24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text(
+            text = "Library Appearance",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+            color = tokens.primaryAccent
+        )
+
         SettingsToggleCard(
             title = "Compact Video Cards",
-            subtitle = "Use denser card proportions across lists",
+            subtitle = "Switch between full widescreen cards and compact horizontal rows",
             checked = l.compactCards,
-            onCheckedChange = { viewModel.updateLibraryPrefs(l.copy(compactCards = it)) }
+            onCheckedChange = { viewModel.updateLibraryPrefs(l.copy(compactCards = it)) },
+            modifier = Modifier.testTag("library_compact_cards_toggle")
+        )
+
+        GlassSurface(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Card Corner Radius: ${l.cardCornerRadiusDp.roundToInt()} dp",
+                    color = tokens.textPrimary
+                )
+                Slider(
+                    value = l.cardCornerRadiusDp,
+                    onValueChange = { viewModel.updateLibraryPrefs(l.copy(cardCornerRadiusDp = it)) },
+                    valueRange = 8f..28f,
+                    modifier = Modifier.testTag("library_corner_radius_slider")
+                )
+            }
+        }
+
+        SettingsToggleCard(
+            title = "Confined Header Ambient Glow",
+            subtitle = "Tint the top Library header & chips from the leading video palette",
+            checked = l.ambientHeaderLighting,
+            onCheckedChange = { viewModel.updateLibraryPrefs(l.copy(ambientHeaderLighting = it)) },
+            modifier = Modifier.testTag("library_header_ambient_toggle")
+        )
+        SettingsToggleCard(
+            title = "Show Thumbnail Duration Badge",
+            subtitle = "Display video length pill in the corner of thumbnails",
+            checked = l.showThumbnailDuration,
+            onCheckedChange = { viewModel.updateLibraryPrefs(l.copy(showThumbnailDuration = it)) },
+            modifier = Modifier.testTag("library_show_duration_toggle")
+        )
+        SettingsToggleCard(
+            title = "Show Resume Progress Bar",
+            subtitle = "Display red/accent watch progress line on partially watched videos",
+            checked = l.showThumbnailProgress,
+            onCheckedChange = { viewModel.updateLibraryPrefs(l.copy(showThumbnailProgress = it)) },
+            modifier = Modifier.testTag("library_show_progress_toggle")
         )
         SettingsToggleCard(
             title = "Show Date Added",
             subtitle = "Include date added alongside folder/artist below thumbnails",
             checked = l.showDateInfo,
-            onCheckedChange = { viewModel.updateLibraryPrefs(l.copy(showDateInfo = it)) }
+            onCheckedChange = { viewModel.updateLibraryPrefs(l.copy(showDateInfo = it)) },
+            modifier = Modifier.testTag("library_show_date_toggle")
         )
+        SettingsToggleCard(
+            title = "Show Resolution Badge",
+            subtitle = "Include resolution label (4K, 1080p, 720p) in card metadata",
+            checked = l.showResolution,
+            onCheckedChange = { viewModel.updateLibraryPrefs(l.copy(showResolution = it)) },
+            modifier = Modifier.testTag("library_show_resolution_toggle")
+        )
+        SettingsToggleCard(
+            title = "Show File Size",
+            subtitle = "Include file size in card metadata",
+            checked = l.showFileSize,
+            onCheckedChange = { viewModel.updateLibraryPrefs(l.copy(showFileSize = it)) },
+            modifier = Modifier.testTag("library_show_size_toggle")
+        )
+
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = "Sorting & Media Index",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+            color = tokens.primaryAccent
+        )
+
+        GlassSurface(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Default Sort Order", style = MaterialTheme.typography.titleSmall, color = tokens.textPrimary)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    MediaSortOption.entries.forEach { option ->
+                        GlassChip(
+                            label = option.label,
+                            selected = filters.sortOption == option,
+                            onClick = { viewModel.setSortOption(option) },
+                            testTag = "library_sort_${option.name.lowercase()}"
+                        )
+                    }
+                }
+            }
+        }
+
         SettingsToggleCard(
             title = "Auto-Scan on Launch",
             subtitle = "Automatically refresh device MediaStore index when opening 𝑫𝒊𝒂𝒃𝒍𝒐",
             checked = l.autoScanOnLaunch,
-            onCheckedChange = { viewModel.updateLibraryPrefs(l.copy(autoScanOnLaunch = it)) }
+            onCheckedChange = { viewModel.updateLibraryPrefs(l.copy(autoScanOnLaunch = it)) },
+            modifier = Modifier.testTag("library_auto_scan_toggle")
         )
+
+        Button(
+            onClick = { viewModel.refreshLibrary() },
+            enabled = !syncStatus.isSyncing,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("settings_rescan_library_btn")
+        ) {
+            if (syncStatus.isSyncing) {
+                CircularProgressIndicator(
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Rescanning MediaStore...")
+            } else {
+                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Rescan Local Media Index")
+            }
+        }
+
         OutlinedButton(
             onClick = { viewModel.unhideAllMedia() },
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("settings_restore_hidden_btn")
         ) {
             Text("Restore All Hidden Media Items")
         }
+
         OutlinedButton(
-            onClick = { viewModel.refreshLibrary() },
+            onClick = {
+                val defaults = LibraryPreferences()
+                viewModel.updateLibraryPrefs(defaults)
+                viewModel.setSortOption(defaults.defaultSortOption)
+                viewModel.showMessage("Library settings reset to defaults.")
+            },
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text("Rescan Local MediaStore Now")
+            Text("Reset Library Settings")
         }
     }
 }
@@ -647,10 +886,11 @@ private fun LibrarySettingsView(viewModel: LuminaViewModel, bottomContentPadding
 @Composable
 private fun AboutSettingsView(bottomContentPadding: Dp) {
     val tokens = LocalGlassTokens.current
+    val scrollState = rememberSaveable(saver = ScrollState.Saver) { ScrollState(0) }
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scrollState)
             .padding(horizontal = 16.dp)
             .padding(bottom = bottomContentPadding + 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -674,11 +914,12 @@ fun SettingsToggleCard(
     title: String,
     subtitle: String,
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val tokens = LocalGlassTokens.current
     GlassSurface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         onClick = { onCheckedChange(!checked) }
     ) {
         Row(

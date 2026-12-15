@@ -26,13 +26,17 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -55,11 +59,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -93,6 +99,7 @@ import com.example.domain.model.SubtitleStyleConfig
 import com.example.domain.model.VideoAspectRatioMode
 import com.example.domain.model.VideoPlayerActionId
 import com.example.domain.model.formatDurationMs
+import com.example.gestures.VideoMinimizeGestureMath
 import com.example.gestures.effectiveSwipeDistancePx
 import com.example.playback.PipController
 import com.example.playback.PlaybackProgressState
@@ -100,6 +107,7 @@ import com.example.subtitles.SubtitleCueParser
 import com.example.ui.LuminaViewModel
 import com.example.ui.components.GlassChip
 import com.example.ui.components.GlassSurface
+import com.example.ui.miniplayer.SharedVideoSurfaceSlot
 import com.example.ui.theme.LocalGlassTokens
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
@@ -114,6 +122,8 @@ fun VideoPlayerScreen(
     onOpenQueue: () -> Unit,
     onOpenSubtitles: () -> Unit,
     modifier: Modifier = Modifier,
+    sharedPlayerSurface: SharedVideoSurfaceSlot? = null,
+    showSystemStatusBar: Boolean = true,
     onOpenActionBarSettings: (() -> Unit)? = null,
     onOpenCustomizePlayer: (() -> Unit)? = null
 ) {
@@ -135,6 +145,8 @@ fun VideoPlayerScreen(
     var gestureHudText by remember { mutableStateOf<String?>(null) }
     var draggingProgress by remember { mutableStateOf(false) }
     var dragTransitionOffsetY by remember { mutableFloatStateOf(0f) }
+    var isActivelyDraggingVertical by remember { mutableStateOf(false) }
+    var viewportContainerHeightPx by remember { mutableFloatStateOf(1800f) }
     var pinchZoomScale by remember(item.mediaKey) { mutableFloatStateOf(1f) }
     var volumeAccum by remember { mutableFloatStateOf(0f) }
 
@@ -153,17 +165,13 @@ fun VideoPlayerScreen(
             playbackState.isFullscreen -> {
                 viewModel.playback.setFullscreen(false)
             }
-            PipController.shouldEnterPipOnBack(playbackState, settings.playerPrefs) &&
-                PipController.supportsPip(context) -> {
-                onEnterPip()
-            }
             else -> {
-                viewModel.playback.exitVideoPlayer()
+                viewModel.playback.minimizeToMiniPlayer()
             }
         }
     }
 
-    DisposableEffect(playbackState.isFullscreen, playbackState.orientationMode, isInPipMode) {
+    DisposableEffect(playbackState.isFullscreen, playbackState.orientationMode, isInPipMode, showSystemStatusBar) {
         val window = activity?.window
         if (window != null && !isInPipMode) {
             val controller = WindowCompat.getInsetsController(window, window.decorView)
@@ -175,13 +183,26 @@ fun VideoPlayerScreen(
                 controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
                 controller.hide(WindowInsetsCompat.Type.systemBars())
             } else {
-                controller.show(WindowInsetsCompat.Type.systemBars())
+                controller.show(WindowInsetsCompat.Type.navigationBars())
+                if (showSystemStatusBar) {
+                    controller.show(WindowInsetsCompat.Type.statusBars())
+                } else {
+                    controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    controller.hide(WindowInsetsCompat.Type.statusBars())
+                }
             }
         }
         onDispose {
             val w = activity?.window
             if (w != null && !isInPipMode) {
-                WindowCompat.getInsetsController(w, w.decorView).show(WindowInsetsCompat.Type.systemBars())
+                val c = WindowCompat.getInsetsController(w, w.decorView)
+                c.show(WindowInsetsCompat.Type.navigationBars())
+                if (showSystemStatusBar) {
+                    c.show(WindowInsetsCompat.Type.statusBars())
+                } else {
+                    c.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    c.hide(WindowInsetsCompat.Type.statusBars())
+                }
             }
             if (!isInPipMode) {
                 activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -242,8 +263,7 @@ fun VideoPlayerScreen(
     }
     val keepScreenOn = settings.playerPrefs.keepScreenOn
 
-    // Single persistent PlayerView instance moved cleanly between Portrait, Fullscreen & Landscape containers
-    val persistentPlayerSurface = remember {
+    val fallbackPlayerSurface = remember {
         movableContentOf<Player?, Int, Boolean, Float> { boundPlayer, targetResizeMode, targetKeepOn, zoomScale ->
             AndroidView(
                 factory = { ctx ->
@@ -277,6 +297,9 @@ fun VideoPlayerScreen(
             )
         }
     }
+    val resolvedPlayerSurface: SharedVideoSurfaceSlot = sharedPlayerSurface ?: { bp, rm, ko, zs ->
+        fallbackPlayerSurface(bp, rm, ko, zs)
+    }
 
     val posterImageRequest = remember(item.mediaKey, item.contentUri) {
         val thumbKey = "thumb_${item.mediaKey}"
@@ -291,8 +314,13 @@ fun VideoPlayerScreen(
 
     val animatedDragOffset by animateFloatAsState(
         targetValue = dragTransitionOffsetY,
-        animationSpec = spring(stiffness = 550f),
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = 540f),
         label = "swipeOffset"
+    )
+    val effectiveDragOffsetY = if (isActivelyDraggingVertical) dragTransitionOffsetY else animatedDragOffset
+    val downMinimizeProgress = VideoMinimizeGestureMath.computeDragProgress(
+        totalDyPx = effectiveDragOffsetY,
+        containerHeightPx = viewportContainerHeightPx
     )
     val fullscreenCorner by animateDpAsState(
         targetValue = if (isFullViewport && ambientVideoEnabled) 18.dp else 0.dp,
@@ -375,8 +403,9 @@ fun VideoPlayerScreen(
             GestureAction.ENTER_FULLSCREEN -> viewModel.playback.setFullscreen(true)
             GestureAction.EXIT_FULLSCREEN -> viewModel.playback.setFullscreen(false)
             GestureAction.TOGGLE_FULLSCREEN -> viewModel.playback.setFullscreen(!playbackState.isFullscreen)
-            GestureAction.MINIMIZE_TO_MINI_PLAYER -> {
-                if (pipSupported) onEnterPip() else viewModel.playback.exitVideoPlayer()
+            GestureAction.MINIMIZE_TO_MINI_PLAYER -> viewModel.playback.minimizeToMiniPlayer()
+            GestureAction.ENTER_PIP -> {
+                if (pipSupported) onEnterPip() else viewModel.playback.minimizeToMiniPlayer()
             }
             GestureAction.TOGGLE_ORIENTATION -> toggleOrientationWithPrefs()
             GestureAction.TOGGLE_LOCK -> viewModel.playback.toggleControlsLocked()
@@ -402,7 +431,7 @@ fun VideoPlayerScreen(
     val dispatchPlayerOverlayAction: (VideoPlayerActionId) -> Unit = { actionId ->
         interactionNonce++
         when (actionId) {
-            VideoPlayerActionId.EXIT_PLAYER -> viewModel.playback.exitVideoPlayer()
+            VideoPlayerActionId.EXIT_PLAYER -> viewModel.playback.minimizeToMiniPlayer()
             VideoPlayerActionId.PREVIOUS -> viewModel.playback.previousTrack()
             VideoPlayerActionId.SEEK_BACKWARD ->
                 viewModel.playback.seekBy(-settings.playerPrefs.doubleTapSeekSeconds * 1000L)
@@ -482,7 +511,7 @@ fun VideoPlayerScreen(
                 .background(Color.Black)
                 .testTag("video_pip_surface")
         ) {
-            persistentPlayerSurface(player, AspectRatioFrameLayout.RESIZE_MODE_FIT, keepScreenOn, 1f)
+            resolvedPlayerSurface(player, AspectRatioFrameLayout.RESIZE_MODE_FIT, keepScreenOn, 1f)
             VideoSubtitleCueLayer(
                 progressStateFlow = viewModel.playbackProgressState,
                 cues = subtitleState.activeCues,
@@ -493,27 +522,58 @@ fun VideoPlayerScreen(
         return
     }
 
-    AmbientLightingBackdrop(
-        primaryColor = glowPrimary,
-        secondaryColor = glowSecondary,
-        config = settings.ambient.copy(enabled = ambientVideoEnabled),
-        overridePosition = if (isFullViewport) AmbientPosition.SURROUND else AmbientPosition.BEHIND,
+    val swipeDownRule = settings.gestures.ruleFor(com.example.domain.model.GestureId.VIDEO_SWIPE_DOWN)
+    val fullscreenDownMinimizes = swipeDownRule.enabled &&
+        settings.gestures.masterEnabled &&
+        swipeDownRule.action == GestureAction.MINIMIZE_TO_MINI_PLAYER
+    val backdropRevealAlpha = if (!isFullViewport || fullscreenDownMinimizes) {
+        (1f - downMinimizeProgress * 1.15f).coerceIn(0f, 1f)
+    } else {
+        (1f - downMinimizeProgress * 0.38f).coerceIn(0.62f, 1f)
+    }
+    val topBarInsets = WindowInsets.statusBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top)
+
+    Box(
         modifier = modifier
             .fillMaxSize()
-            .background(if (isFullViewport) Color(0xFF03050B) else tokens.background)
-            .graphicsLayer {
-                if (isFullViewport && animatedDragOffset > 0f) {
-                    translationY = animatedDragOffset * 0.45f
-                    val shrink = (1f - (animatedDragOffset / 2200f)).coerceIn(0.86f, 1f)
-                    scaleX = shrink
-                    scaleY = shrink
-                }
+            .onSizeChanged { sz ->
+                if (sz.height > 0) viewportContainerHeightPx = sz.height.toFloat()
             }
     ) {
+        // Progressive backdrop so dragging down naturally reveals the Library underneath
+        AmbientLightingBackdrop(
+            primaryColor = glowPrimary,
+            secondaryColor = glowSecondary,
+            config = settings.ambient.copy(enabled = ambientVideoEnabled),
+            overridePosition = if (isFullViewport) AmbientPosition.SURROUND else AmbientPosition.BEHIND,
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer { alpha = backdropRevealAlpha }
+                .background(if (isFullViewport) Color(0xFF03050B) else tokens.background)
+        ) {}
+
         if (isFullViewport) {
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
+                    .graphicsLayer {
+                        if (effectiveDragOffsetY > 0f) {
+                            if (fullscreenDownMinimizes) {
+                                val targetTy = viewportContainerHeightPx * 0.56f
+                                translationY = downMinimizeProgress * targetTy
+                                translationX = downMinimizeProgress * with(density) { 14.dp.toPx() }
+                                val scale = (1f - downMinimizeProgress * 0.62f).coerceIn(0.32f, 1f)
+                                scaleX = scale
+                                scaleY = scale
+                                transformOrigin = TransformOrigin(0.08f, 0.12f)
+                            } else {
+                                translationY = effectiveDragOffsetY * 0.35f
+                                val shrink = (1f - (effectiveDragOffsetY / 2000f)).coerceIn(0.84f, 1f)
+                                scaleX = shrink
+                                scaleY = shrink
+                            }
+                        }
+                    }
                     .testTag("video_immersive_fullscreen")
             ) {
                 val containerAspect = (maxWidth.value / maxHeight.value.coerceAtLeast(1f)).coerceAtLeast(0.2f)
@@ -537,6 +597,11 @@ fun VideoPlayerScreen(
                             .aspectRatio(targetAspect)
                     }
                 }
+                val dynamicCorner = if (fullscreenDownMinimizes && downMinimizeProgress > 0f) {
+                    (fullscreenCorner.value + downMinimizeProgress * 18f).dp
+                } else {
+                    fullscreenCorner
+                }
 
                 Box(
                     modifier = Modifier
@@ -547,19 +612,19 @@ fun VideoPlayerScreen(
                             val b = coords.boundsInWindow()
                             onVideoBoundsChanged(Rect(b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt()))
                         }
-                        .clip(RoundedCornerShape(fullscreenCorner))
+                        .clip(RoundedCornerShape(dynamicCorner))
                         .then(
                             if (ambientVideoEnabled && targetAspect != containerAspect) {
                                 Modifier.border(
                                     1.dp,
                                     glowPrimary.copy(alpha = 0.35f),
-                                    RoundedCornerShape(fullscreenCorner)
+                                    RoundedCornerShape(dynamicCorner)
                                 )
                             } else Modifier
                         )
                         .background(Color.Black.copy(alpha = 0.88f))
                 ) {
-                    persistentPlayerSurface(player, resizeMode, keepScreenOn, pinchZoomScale)
+                    resolvedPlayerSurface(player, resizeMode, keepScreenOn, pinchZoomScale)
                     androidx.compose.animation.AnimatedVisibility(
                         visible = !playbackState.hasRenderedFirstFrame && item.type == MediaType.VIDEO,
                         exit = fadeOut(tween(150))
@@ -604,18 +669,26 @@ fun VideoPlayerScreen(
                         if (showHud) gestureHudText = "Zoom ${"%.1f".format(pinchZoomScale)}x"
                     },
                     onCenterVerticalDrag = { totalY ->
-                        if (totalY > 0f) dragTransitionOffsetY = totalY.coerceAtMost(320f)
+                        if (totalY > 0f) {
+                            isActivelyDraggingVertical = true
+                            dragTransitionOffsetY = totalY.coerceAtLeast(0f)
+                        }
                     },
                     onCenterVerticalDragEnd = { totalDeltaY, velocityY, swipeUpRule, swipeDownRule ->
+                        isActivelyDraggingVertical = false
                         dragTransitionOffsetY = 0f
                         if (playbackState.isControlsLocked) return@VideoGestureOverlay
                         val downThreshold = swipeDownRule.effectiveSwipeDistancePx(density.density)
-                        if (totalDeltaY > downThreshold || velocityY > 680f) {
+                        if (VideoMinimizeGestureMath.shouldCommitMinimize(totalDeltaY, velocityY, downThreshold, viewportContainerHeightPx)) {
                             if (swipeDownRule.enabled && settings.gestures.masterEnabled) {
-                                if (swipeDownRule.action == GestureAction.EXIT_FULLSCREEN && isLandscape) {
-                                    viewModel.playback.setOrientationMode(PlayerOrientationMode.PORTRAIT)
-                                } else {
-                                    executeVideoGestureAction(swipeDownRule.action, swipeDownRule, 1f)
+                                when {
+                                    swipeDownRule.action == GestureAction.MINIMIZE_TO_MINI_PLAYER ->
+                                        viewModel.playback.minimizeToMiniPlayer()
+                                    swipeDownRule.action == GestureAction.ENTER_PIP ->
+                                        if (pipSupported) onEnterPip() else viewModel.playback.minimizeToMiniPlayer()
+                                    swipeDownRule.action == GestureAction.EXIT_FULLSCREEN && isLandscape ->
+                                        viewModel.playback.setOrientationMode(PlayerOrientationMode.PORTRAIT)
+                                    else -> executeVideoGestureAction(swipeDownRule.action, swipeDownRule, 1f)
                                 }
                             } else if (isLandscape) {
                                 viewModel.playback.setOrientationMode(PlayerOrientationMode.PORTRAIT)
@@ -650,7 +723,7 @@ fun VideoPlayerScreen(
                 }
 
                 CustomizablePlayerControls(
-                    visible = controlsVisible,
+                    visible = controlsVisible && downMinimizeProgress < 0.08f,
                     config = settings.videoPlayerCustomization,
                     overlayState = overlaySnapshot,
                     progressStateFlow = viewModel.playbackProgressState,
@@ -669,29 +742,43 @@ fun VideoPlayerScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .windowInsetsPadding(WindowInsets.statusBars)
+                    .windowInsetsPadding(topBarInsets)
                     .windowInsetsPadding(WindowInsets.navigationBars)
             ) {
                 val standardContainerAspect = naturalAspectRatio.coerceIn(1.1f, 1.88f)
+                val dragCornerDp = (downMinimizeProgress * 18f).coerceIn(0f, 16f).dp
+                val upNextAlpha = (1f - downMinimizeProgress * 2.2f).coerceIn(0f, 1f)
+
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .aspectRatio(standardContainerAspect)
+                        .graphicsLayer {
+                            when {
+                                effectiveDragOffsetY > 0f -> {
+                                    val targetTy = (viewportContainerHeightPx * 0.56f).coerceAtLeast(240f)
+                                    translationY = downMinimizeProgress * targetTy
+                                    translationX = downMinimizeProgress * with(density) { 14.dp.toPx() }
+                                    val shrink = (1f - downMinimizeProgress * 0.62f).coerceIn(0.32f, 1f)
+                                    scaleX = shrink
+                                    scaleY = shrink
+                                    transformOrigin = TransformOrigin(0.08f, 0.0f)
+                                }
+                                effectiveDragOffsetY < 0f -> {
+                                    val expandFactor = (1f + (-effectiveDragOffsetY / 1600f)).coerceIn(1f, 1.08f)
+                                    scaleX = expandFactor
+                                    scaleY = expandFactor
+                                }
+                            }
+                        }
                         .onGloballyPositioned { coords ->
                             val b = coords.boundsInWindow()
                             onVideoBoundsChanged(Rect(b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt()))
                         }
-                        .clip(RoundedCornerShape(0.dp))
+                        .clip(RoundedCornerShape(dragCornerDp))
                         .background(Color.Black)
-                        .graphicsLayer {
-                            if (animatedDragOffset < 0f) {
-                                val expandFactor = (1f + (-animatedDragOffset / 1600f)).coerceIn(1f, 1.08f)
-                                scaleX = expandFactor
-                                scaleY = expandFactor
-                            }
-                        }
                 ) {
-                    persistentPlayerSurface(player, resizeMode, keepScreenOn, pinchZoomScale)
+                    resolvedPlayerSurface(player, resizeMode, keepScreenOn, pinchZoomScale)
                     androidx.compose.animation.AnimatedVisibility(
                         visible = !playbackState.hasRenderedFirstFrame && item.type == MediaType.VIDEO,
                         exit = fadeOut(tween(150))
@@ -735,22 +822,32 @@ fun VideoPlayerScreen(
                             if (showHud) gestureHudText = "Zoom ${"%.1f".format(pinchZoomScale)}x"
                         },
                         onCenterVerticalDrag = { totalY ->
-                            if (totalY < 0f) dragTransitionOffsetY = totalY.coerceAtLeast(-220f)
+                            isActivelyDraggingVertical = true
+                            dragTransitionOffsetY = if (totalY < 0f) {
+                                totalY.coerceAtLeast(-220f)
+                            } else {
+                                totalY.coerceAtLeast(0f)
+                            }
                         },
                         onCenterVerticalDragEnd = { totalDeltaY, velocityY, swipeUpRule, swipeDownRule ->
+                            isActivelyDraggingVertical = false
                             dragTransitionOffsetY = 0f
                             if (playbackState.isControlsLocked) return@VideoGestureOverlay
                             val upThreshold = swipeUpRule.effectiveSwipeDistancePx(density.density)
                             val downThreshold = swipeDownRule.effectiveSwipeDistancePx(density.density)
-                            if (totalDeltaY < -upThreshold || velocityY < -650f) {
+                            if (VideoMinimizeGestureMath.shouldCommitMinimize(totalDeltaY, velocityY, downThreshold, viewportContainerHeightPx)) {
+                                if (swipeDownRule.enabled && settings.gestures.masterEnabled && swipeDownRule.action == GestureAction.ENTER_PIP) {
+                                    if (pipSupported) onEnterPip() else viewModel.playback.minimizeToMiniPlayer()
+                                } else if (swipeDownRule.enabled && settings.gestures.masterEnabled && swipeDownRule.action == GestureAction.NONE) {
+                                    // Respect explicit user disable of downward swipe
+                                } else {
+                                    viewModel.playback.minimizeToMiniPlayer()
+                                }
+                            } else if (totalDeltaY < -upThreshold || velocityY < -650f) {
                                 if (swipeUpRule.enabled && settings.gestures.masterEnabled) {
                                     executeVideoGestureAction(swipeUpRule.action, swipeUpRule, -1f)
                                 } else {
                                     viewModel.playback.setFullscreen(true)
-                                }
-                            } else if (totalDeltaY > downThreshold || velocityY > 680f) {
-                                if (swipeDownRule.enabled && settings.gestures.masterEnabled) {
-                                    executeVideoGestureAction(swipeDownRule.action, swipeDownRule, 1f)
                                 }
                             }
                         },
@@ -776,7 +873,7 @@ fun VideoPlayerScreen(
                     }
 
                     CustomizablePlayerControls(
-                        visible = controlsVisible,
+                        visible = controlsVisible && downMinimizeProgress < 0.08f,
                         config = settings.videoPlayerCustomization,
                         overlayState = overlaySnapshot,
                         progressStateFlow = viewModel.playbackProgressState,
@@ -797,7 +894,12 @@ fun VideoPlayerScreen(
                     secondaryColor = glowSecondary,
                     config = settings.ambient.copy(enabled = ambientVideoEnabled),
                     overridePosition = AmbientPosition.TOP,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .graphicsLayer {
+                            alpha = upNextAlpha
+                            translationY = downMinimizeProgress * 84f
+                        }
                 ) {
                     val upcomingQueue = remember(playbackState.queue, playbackState.currentIndex, item.mediaKey) {
                         if (playbackState.currentIndex in playbackState.queue.indices) {

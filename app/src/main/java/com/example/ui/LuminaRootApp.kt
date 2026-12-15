@@ -2,10 +2,14 @@ package com.example.ui
 
 import android.app.Activity
 import android.graphics.Rect
+import android.view.ViewGroup
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -16,7 +20,6 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -26,9 +29,11 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material3.AlertDialog
@@ -41,16 +46,26 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.ui.PlayerView
 import com.example.ambient.AmbientPalette
 import com.example.ambient.rememberMediaAmbientPalette
 import com.example.ambient.rememberResolvedAmbientColors
@@ -60,6 +75,7 @@ import com.example.domain.model.GesturePreferencesConfig
 import com.example.domain.model.AudioModePreferences
 import com.example.domain.model.MediaItemModel
 import com.example.domain.model.MediaType
+import com.example.domain.model.PlayerOrientationMode
 import com.example.playback.PlaybackProgressState
 import com.example.playback.PlayerDisplayMode
 import com.example.ui.audio.AudioScreen
@@ -73,6 +89,8 @@ import com.example.ui.components.LuminaTab
 import com.example.ui.components.MediaFileInfoDialog
 import com.example.ui.library.LibraryScreen
 import com.example.ui.miniplayer.AudioMiniPlayer
+import com.example.ui.miniplayer.SharedVideoSurfaceSlot
+import com.example.ui.miniplayer.VideoMiniPlayer
 import com.example.ui.player.AudioModeScreen
 import com.example.ui.player.QueueBottomSheet
 import com.example.ui.player.SubtitleManagerSheet
@@ -87,6 +105,7 @@ import com.example.ui.videos.VideosScreen
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.roundToInt
 
+@OptIn(UnstableApi::class)
 @Composable
 fun LuminaRootApp(
     viewModel: LuminaViewModel,
@@ -95,6 +114,8 @@ fun LuminaRootApp(
     onEnterPip: () -> Unit = {},
     onVideoBoundsChanged: (Rect) -> Unit = {}
 ) {
+    val context = LocalContext.current
+    val activity = context as? Activity
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
     val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
@@ -120,7 +141,45 @@ fun LuminaRootApp(
         mutableStateOf(shouldShow)
     }
 
+    val libraryListState = rememberLazyListState()
+    val libraryFilterRowState = rememberLazyListState()
     val snackbarHostState = remember { SnackbarHostState() }
+
+    // Single shared PlayerView surface seamlessly transferred between Full Video, Mini-Player, and OS PiP.
+    val sharedPlayerSurface: SharedVideoSurfaceSlot = remember {
+        movableContentOf<Player?, Int, Boolean, Float> { boundPlayer, targetResizeMode, targetKeepOn, zoomScale ->
+            AndroidView(
+                factory = { ctx ->
+                    PlayerView(ctx).apply {
+                        useController = false
+                        setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+                        setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
+                    }
+                },
+                update = { pv ->
+                    if (pv.player !== boundPlayer) {
+                        pv.player = boundPlayer
+                    }
+                    if (pv.resizeMode != targetResizeMode) {
+                        pv.resizeMode = targetResizeMode
+                    }
+                    if (pv.keepScreenOn != targetKeepOn) {
+                        pv.keepScreenOn = targetKeepOn
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = zoomScale
+                        scaleY = zoomScale
+                    }
+            )
+        }
+    }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -180,6 +239,26 @@ fun LuminaRootApp(
         }
     }
 
+    val showSystemStatusBar = settings.systemUiPrefs.showSystemStatusBar
+    val isVideoFullViewport = playbackState.displayMode == PlayerDisplayMode.FULL_VIDEO &&
+        playbackState.currentItem != null &&
+        (playbackState.isFullscreen || playbackState.orientationMode == PlayerOrientationMode.LANDSCAPE)
+
+    LaunchedEffect(showSystemStatusBar, isInPipMode, isVideoFullViewport, playbackState.displayMode) {
+        val window = activity?.window ?: return@LaunchedEffect
+        if (!isInPipMode && !isVideoFullViewport) {
+            val controller = WindowCompat.getInsetsController(window, window.decorView)
+            controller.show(WindowInsetsCompat.Type.navigationBars())
+            if (showSystemStatusBar) {
+                controller.show(WindowInsetsCompat.Type.statusBars())
+            } else {
+                controller.systemBarsBehavior =
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                controller.hide(WindowInsetsCompat.Type.statusBars())
+            }
+        }
+    }
+
     val safMediaLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -225,7 +304,9 @@ fun LuminaRootApp(
                     onEnterPip = onEnterPip,
                     onVideoBoundsChanged = onVideoBoundsChanged,
                     onOpenQueue = {},
-                    onOpenSubtitles = {}
+                    onOpenSubtitles = {},
+                    sharedPlayerSurface = sharedPlayerSurface,
+                    showSystemStatusBar = showSystemStatusBar
                 )
             }
             return@LuminaTheme
@@ -248,12 +329,18 @@ fun LuminaRootApp(
             currentItem != null &&
             isAudioMini &&
             playbackState.audioMiniBannerDismissed
+        val showVideoMini = playbackState.displayMode == PlayerDisplayMode.MINI_PLAYER &&
+            currentItem != null &&
+            !isAudioMini
+        val showFullVideo = playbackState.displayMode == PlayerDisplayMode.FULL_VIDEO &&
+            currentItem != null
 
         val audioDockExtraHeight = when {
             showAudioMini -> (settings.audioModePrefs.miniPlayerHeightDp + 16f).dp
             showRestoreMiniPill -> 48.dp
             else -> 0.dp
         }
+        val videoDockExtraHeight = if (showVideoMini) 80.dp else 0.dp
 
         val durationScale = settings.performance.animationQuality.durationScale
         val smoothTransitions = settings.performance.smoothOpeningTransitions
@@ -296,7 +383,7 @@ fun LuminaRootApp(
         ) {
             val isExpandedScreen = maxWidth >= 840.dp
             val navBarReserve = if (isExpandedScreen) 16.dp else (settings.navBar.barHeightDp + 28f).dp
-            val bottomPaddingForNav = navBarReserve + audioDockExtraHeight
+            val bottomPaddingForNav = navBarReserve + audioDockExtraHeight + videoDockExtraHeight
 
             Row(modifier = Modifier.fillMaxSize()) {
                 if (isExpandedScreen) {
@@ -316,7 +403,9 @@ fun LuminaRootApp(
                             onOpenSearch = { viewModel.openUniversalSearch(true) },
                             onOpenSafMedia = openSafPicker,
                             onHeaderAmbientChanged = { headerAmbientPalette = it },
-                            bottomContentPadding = bottomPaddingForNav
+                            bottomContentPadding = bottomPaddingForNav,
+                            listState = libraryListState,
+                            filterRowState = libraryFilterRowState
                         )
                         LuminaTab.VIDEOS -> VideosScreen(
                             viewModel = viewModel,
@@ -342,12 +431,47 @@ fun LuminaRootApp(
                         )
                     }
 
-                    // Bottom Dock: Independent Audio Mini-Player above Floating Glass Nav Bar
+                    // Bottom Dock: Independent Audio / Video Mini-Player above Floating Glass Nav Bar
                     Column(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
                     ) {
+                        AnimatedVisibility(
+                            visible = showVideoMini,
+                            enter = miniEnter,
+                            exit = ExitTransition.None
+                        ) {
+                            currentItem?.let { activeVideo ->
+                                Column(
+                                    modifier = if (isExpandedScreen) {
+                                        Modifier.navigationBarsPadding()
+                                    } else {
+                                        Modifier
+                                    }
+                                ) {
+                                    VideoMiniPlayerDock(
+                                        item = activeVideo,
+                                        player = viewModel.playback.playerOrNull,
+                                        isPlaying = playbackState.isPlaying,
+                                        isBuffering = playbackState.isBuffering,
+                                        hasRenderedFirstFrame = playbackState.hasRenderedFirstFrame,
+                                        videoWidth = playbackState.videoWidth,
+                                        videoHeight = playbackState.videoHeight,
+                                        keepScreenOn = settings.playerPrefs.keepScreenOn,
+                                        progressStateFlow = viewModel.playbackProgressState,
+                                        ambientConfig = cappedAmbient,
+                                        ambientEngine = viewModel.ambientEngine,
+                                        sharedPlayerSurface = sharedPlayerSurface,
+                                        onExpand = { viewModel.playback.expandFromMiniPlayer() },
+                                        onTogglePlayPause = { viewModel.playback.togglePlayPause() },
+                                        onClose = { viewModel.playback.closeMiniPlayer() }
+                                    )
+                                    Spacer(modifier = Modifier.height(if (isExpandedScreen) 14.dp else 6.dp))
+                                }
+                            }
+                        }
+
                         AnimatedVisibility(
                             visible = showAudioMini,
                             enter = miniEnter,
@@ -444,31 +568,61 @@ fun LuminaRootApp(
                 )
             }
 
-            // Full Video Player Overlay with Smooth Opening Animation
-            AnimatedVisibility(
-                visible = playbackState.displayMode == PlayerDisplayMode.FULL_VIDEO &&
-                    playbackState.currentItem != null,
-                enter = videoEnter,
-                exit = videoExit
-            ) {
-                VideoPlayerScreen(
-                    viewModel = viewModel,
-                    isInPipMode = false,
-                    onEnterPip = onEnterPip,
-                    onVideoBoundsChanged = onVideoBoundsChanged,
-                    onOpenQueue = { showQueueSheet = true },
-                    onOpenSubtitles = { showSubtitleSheet = true },
-                    onOpenActionBarSettings = {
-                        viewModel.playback.exitVideoPlayer()
-                        requestedSettingsDest = SettingsDestination.ACTION_BAR
-                        viewModel.selectTab(LuminaTab.SETTINGS)
-                    },
-                    onOpenCustomizePlayer = {
-                        viewModel.playback.exitVideoPlayer()
-                        requestedSettingsDest = SettingsDestination.VIDEO_PLAYER_CONTROLS
-                        viewModel.selectTab(LuminaTab.SETTINGS)
+            // Full Video Player Overlay — never overlaps VideoMiniPlayer so sharedPlayerSurface stays unique
+            if (showFullVideo) {
+                val enterScale = remember(currentItem?.mediaKey) {
+                    Animatable(if (smoothTransitions) 0.95f else 1f)
+                }
+                val enterAlpha = remember(currentItem?.mediaKey) {
+                    Animatable(if (smoothTransitions) 0.72f else 1f)
+                }
+                LaunchedEffect(currentItem?.mediaKey, smoothTransitions) {
+                    if (smoothTransitions) {
+                        val animMs = (220f * durationScale).roundToInt().coerceIn(80, 260)
+                        enterScale.animateTo(1f, tween(animMs, easing = FastOutSlowInEasing))
+                    } else {
+                        enterScale.snapTo(1f)
                     }
-                )
+                }
+                LaunchedEffect(currentItem?.mediaKey, smoothTransitions) {
+                    if (smoothTransitions) {
+                        val animMs = (180f * durationScale).roundToInt().coerceIn(70, 220)
+                        enterAlpha.animateTo(1f, tween(animMs, easing = FastOutSlowInEasing))
+                    } else {
+                        enterAlpha.snapTo(1f)
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = enterScale.value
+                            scaleY = enterScale.value
+                            alpha = enterAlpha.value
+                        }
+                ) {
+                    VideoPlayerScreen(
+                        viewModel = viewModel,
+                        isInPipMode = false,
+                        onEnterPip = onEnterPip,
+                        onVideoBoundsChanged = onVideoBoundsChanged,
+                        onOpenQueue = { showQueueSheet = true },
+                        onOpenSubtitles = { showSubtitleSheet = true },
+                        sharedPlayerSurface = sharedPlayerSurface,
+                        showSystemStatusBar = showSystemStatusBar,
+                        onOpenActionBarSettings = {
+                            viewModel.playback.minimizeToMiniPlayer()
+                            requestedSettingsDest = SettingsDestination.ACTION_BAR
+                            viewModel.selectTab(LuminaTab.SETTINGS)
+                        },
+                        onOpenCustomizePlayer = {
+                            viewModel.playback.minimizeToMiniPlayer()
+                            requestedSettingsDest = SettingsDestination.VIDEO_PLAYER_CONTROLS
+                            viewModel.selectTab(LuminaTab.SETTINGS)
+                        }
+                    )
+                }
             }
 
             // Dedicated Audio Mode Overlay
@@ -608,5 +762,43 @@ private fun AudioMiniPlayerDock(
         onClose = onClose,
         onSeekByMs = onSeekByMs,
         onOpenQuickSettings = onOpenQuickSettings
+    )
+}
+
+@Composable
+private fun VideoMiniPlayerDock(
+    item: MediaItemModel,
+    player: Player?,
+    isPlaying: Boolean,
+    isBuffering: Boolean,
+    hasRenderedFirstFrame: Boolean,
+    videoWidth: Int,
+    videoHeight: Int,
+    keepScreenOn: Boolean,
+    progressStateFlow: StateFlow<PlaybackProgressState>,
+    ambientConfig: AmbientLightingConfig,
+    ambientEngine: AmbientColorEngine,
+    sharedPlayerSurface: SharedVideoSurfaceSlot,
+    onExpand: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onClose: () -> Unit
+) {
+    val progress by progressStateFlow.collectAsStateWithLifecycle()
+    VideoMiniPlayer(
+        item = item,
+        player = player,
+        isPlaying = isPlaying,
+        isBuffering = isBuffering,
+        hasRenderedFirstFrame = hasRenderedFirstFrame,
+        videoWidth = videoWidth,
+        videoHeight = videoHeight,
+        keepScreenOn = keepScreenOn,
+        progress = progress,
+        ambientConfig = ambientConfig,
+        ambientEngine = ambientEngine,
+        sharedPlayerSurface = sharedPlayerSurface,
+        onExpand = onExpand,
+        onTogglePlayPause = onTogglePlayPause,
+        onClose = onClose
     )
 }

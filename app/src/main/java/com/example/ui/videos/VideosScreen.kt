@@ -7,11 +7,15 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -43,6 +47,7 @@ import com.example.ui.components.GlassChip
 import com.example.ui.components.GlassIconButton
 import com.example.ui.components.MediaPermissionEmptyCard
 import com.example.ui.components.VideoMediaCard
+import com.example.ui.sortMedia
 import com.example.ui.theme.LocalGlassTokens
 
 @Composable
@@ -58,19 +63,25 @@ fun VideosScreen(
     val allVideos by viewModel.allVideos.collectAsStateWithLifecycle()
     val folders by viewModel.videoFolders.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val filters by viewModel.filters.collectAsStateWithLifecycle()
     val permissions by viewModel.permissionsState.collectAsStateWithLifecycle()
     val syncStatus by viewModel.syncStatus.collectAsStateWithLifecycle()
 
     var selectedFolder by remember { mutableStateOf<String?>(null) }
 
-    val displayed = remember(allVideos, selectedFolder) {
-        allVideos.filter { !it.isHidden && (selectedFolder == null || it.folderName == selectedFolder) }
+    val displayed = remember(allVideos, selectedFolder, filters.sortOption) {
+        val subset = allVideos.filter { !it.isHidden && (selectedFolder == null || it.folderName == selectedFolder) }
+        sortMedia(subset, filters.sortOption)
     }
 
     Column(
         modifier = modifier
             .fillMaxSize()
-            .windowInsetsPadding(WindowInsets.statusBars)
+            .windowInsetsPadding(
+                WindowInsets.statusBars
+                    .union(WindowInsets.displayCutout)
+                    .only(WindowInsetsSides.Top)
+            )
     ) {
         Row(
             modifier = Modifier

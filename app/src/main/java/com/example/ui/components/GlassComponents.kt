@@ -188,17 +188,24 @@ fun GlassChip(
 ) {
     val tokens = LocalGlassTokens.current
     val shape: Shape = RoundedCornerShape(100.dp)
-    val bg = if (selected) {
-        tokens.primaryAccent.copy(alpha = if (tokens.isLight) 0.22f else 0.24f)
+    val bgTarget = if (selected) {
+        tokens.primaryAccent.copy(alpha = if (tokens.isLight) 0.22f else 0.26f)
     } else {
-        tokens.surfaceGlass
+        if (tokens.isLight) tokens.surfaceGlass else Color(0xFF141420).copy(alpha = 0.74f)
     }
-    val border = if (selected) tokens.primaryAccent.copy(alpha = 0.72f) else tokens.borderGlass
-    val contentColor = if (selected) {
+    val borderTarget = if (selected) {
+        tokens.primaryAccent.copy(alpha = 0.78f)
+    } else {
+        tokens.borderGlass.copy(alpha = if (tokens.isLight) 0.35f else 0.22f)
+    }
+    val contentTarget = if (selected) {
         if (tokens.isLight) tokens.primaryAccent else Color.White
     } else {
         tokens.textSecondary
     }
+    val bg by androidx.compose.animation.animateColorAsState(targetValue = bgTarget, label = "chipBg")
+    val border by androidx.compose.animation.animateColorAsState(targetValue = borderTarget, label = "chipBorder")
+    val contentColor by androidx.compose.animation.animateColorAsState(targetValue = contentTarget, label = "chipContent")
 
     Surface(
         onClick = onClick,
@@ -226,7 +233,9 @@ fun GlassChip(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                color = contentColor
+                color = contentColor,
+                maxLines = 1,
+                softWrap = false
             )
         }
     }

@@ -1,8 +1,10 @@
 package com.example.ui.settings
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -13,7 +15,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -35,6 +36,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -79,18 +81,13 @@ fun ThemeCustomizationScreen(
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val savedThemes by viewModel.savedThemes.collectAsStateWithLifecycle()
     val t = settings.theme
-    var showSaveDialog by remember { mutableStateOf(false) }
+    var showSaveDialog by rememberSaveable { mutableStateOf(false) }
+    val scrollState = rememberSaveable(saver = ScrollState.Saver) { ScrollState(0) }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp)
-            .padding(bottom = bottomContentPadding + 24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
+    @Composable
+    fun ThemePreviewCard() {
         GlassSurface(modifier = Modifier.fillMaxWidth(), strong = true) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Live Theme Preview • ${t.name}", style = MaterialTheme.typography.titleMedium, color = tokens.textPrimary)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     GlassChip(label = "Primary Accent", selected = true, onClick = {})
@@ -98,6 +95,29 @@ fun ThemeCustomizationScreen(
                 }
             }
         }
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val pinPreview = maxHeight >= 480.dp
+        Column(modifier = Modifier.fillMaxSize()) {
+            if (pinPreview) {
+                Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                    ThemePreviewCard()
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .verticalScroll(scrollState)
+                    .padding(horizontal = 16.dp)
+                    .padding(top = 6.dp, bottom = bottomContentPadding + 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (!pinPreview) {
+                    ThemePreviewCard()
+                }
 
         Text("Predefined Glass Themes", style = MaterialTheme.typography.titleSmall, color = tokens.textPrimary)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -221,6 +241,8 @@ fun ThemeCustomizationScreen(
                 Text("Reset")
             }
         }
+            }
+        }
     }
 
     if (showSaveDialog) {
@@ -254,19 +276,14 @@ fun AmbientCustomizationScreen(
     val previewSecondary = if (a.colorMode == AmbientColorMode.STATIC_CUSTOM || !a.dynamicColorExtraction) {
         Color(a.staticSecondaryArgb)
     } else tokens.secondaryAccent
+    val scrollState = rememberSaveable(saver = ScrollState.Saver) { ScrollState(0) }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp)
-            .padding(bottom = bottomContentPadding + 24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
+    @Composable
+    fun AmbientPreviewCard() {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(160.dp)
+                .height(148.dp)
                 .clip(RoundedCornerShape(22.dp))
                 .background(tokens.background)
         ) {
@@ -303,6 +320,29 @@ fun AmbientCustomizationScreen(
                 }
             }
         }
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val pinPreview = maxHeight >= 480.dp
+        Column(modifier = Modifier.fillMaxSize()) {
+            if (pinPreview) {
+                Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                    AmbientPreviewCard()
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .verticalScroll(scrollState)
+                    .padding(horizontal = 16.dp)
+                    .padding(top = 6.dp, bottom = bottomContentPadding + 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (!pinPreview) {
+                    AmbientPreviewCard()
+                }
 
         SettingsToggleCard(
             title = "Enable Ambient Lighting",
@@ -424,6 +464,8 @@ fun AmbientCustomizationScreen(
             Spacer(modifier = Modifier.width(6.dp))
             Text("Reset Ambient Lighting")
         }
+            }
+        }
     }
 }
 
@@ -451,25 +493,46 @@ fun ActionBarCustomizationScreen(
         )
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp)
-            .padding(bottom = bottomContentPadding + 24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Text("Live Action Bar Preview", style = MaterialTheme.typography.titleSmall, color = tokens.textPrimary)
-        GlassSurface(modifier = Modifier.fillMaxWidth(), strong = true) {
-            Box(modifier = Modifier.padding(12.dp)) {
-                GlassPlaybackActionBar(
-                    item = sampleItem,
-                    config = cfg,
-                    ambientPrimary = tokens.primaryAccent,
-                    onAction = {}
-                )
+    val scrollState = rememberSaveable(saver = ScrollState.Saver) { ScrollState(0) }
+
+    @Composable
+    fun ActionBarPreviewCard() {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Live Action Bar Preview", style = MaterialTheme.typography.titleSmall, color = tokens.textPrimary)
+            GlassSurface(modifier = Modifier.fillMaxWidth(), strong = true) {
+                Box(modifier = Modifier.padding(12.dp)) {
+                    GlassPlaybackActionBar(
+                        item = sampleItem,
+                        config = cfg,
+                        ambientPrimary = tokens.primaryAccent,
+                        onAction = {}
+                    )
+                }
             }
         }
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val pinPreview = maxHeight >= 480.dp
+        Column(modifier = Modifier.fillMaxSize()) {
+            if (pinPreview) {
+                Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                    ActionBarPreviewCard()
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .verticalScroll(scrollState)
+                    .padding(horizontal = 16.dp)
+                    .padding(top = 6.dp, bottom = bottomContentPadding + 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (!pinPreview) {
+                    ActionBarPreviewCard()
+                }
 
         GlassSurface(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -579,6 +642,8 @@ fun ActionBarCustomizationScreen(
             Spacer(modifier = Modifier.width(6.dp))
             Text("Reset Action Bar Defaults")
         }
+            }
+        }
     }
 }
 
@@ -593,26 +658,46 @@ fun NavBarCustomizationScreen(
     val n = settings.navBar
     val allOrdered = n.allOrderedTabKeys()
     val enabledKeys = n.resolvedTabKeys()
-    var iconConfigTabKey by remember { mutableStateOf(enabledKeys.first()) }
+    var iconConfigTabKey by rememberSaveable { mutableStateOf(enabledKeys.first()) }
+    val scrollState = rememberSaveable(saver = ScrollState.Saver) { ScrollState(0) }
 
     val previewSelectedTab = LuminaTab.fromRouteKey(enabledKeys.first()) ?: LuminaTab.LIBRARY
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp)
-            .padding(bottom = bottomContentPadding + 24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Text("Live Navigation Bar Preview", style = MaterialTheme.typography.titleSmall, color = tokens.textPrimary)
-        FloatingGlassNavBar(
-            selectedTab = previewSelectedTab,
-            onSelectTab = {},
-            navConfig = n,
-            ambientPrimary = tokens.primaryAccent,
-            ambientSecondary = tokens.secondaryAccent
-        )
+    @Composable
+    fun NavPreviewCard() {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Live Navigation Bar Preview", style = MaterialTheme.typography.titleSmall, color = tokens.textPrimary)
+            FloatingGlassNavBar(
+                selectedTab = previewSelectedTab,
+                onSelectTab = {},
+                navConfig = n,
+                ambientPrimary = tokens.primaryAccent,
+                ambientSecondary = tokens.secondaryAccent
+            )
+        }
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val pinPreview = maxHeight >= 480.dp
+        Column(modifier = Modifier.fillMaxSize()) {
+            if (pinPreview) {
+                Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                    NavPreviewCard()
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .verticalScroll(scrollState)
+                    .padding(horizontal = 16.dp)
+                    .padding(top = 6.dp, bottom = bottomContentPadding + 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (!pinPreview) {
+                    NavPreviewCard()
+                }
 
         GlassSurface(modifier = Modifier.fillMaxWidth(), strong = true) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -788,6 +873,8 @@ fun NavBarCustomizationScreen(
             Icon(Icons.Rounded.RestartAlt, contentDescription = null)
             Spacer(modifier = Modifier.width(6.dp))
             Text("Reset Navigation Bar Defaults")
+        }
+            }
         }
     }
 }

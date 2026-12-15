@@ -46,6 +46,25 @@ fun GestureRuleConfig.effectiveSwipeDistancePx(density: Float): Float {
     return (swipeDistanceDp * density) / safeSensitivity
 }
 
+object VideoMinimizeGestureMath {
+    fun computeDragProgress(totalDyPx: Float, containerHeightPx: Float): Float {
+        if (totalDyPx <= 0f || containerHeightPx <= 1f) return 0f
+        val fullSpanPx = (containerHeightPx * 0.44f).coerceAtLeast(180f)
+        return (totalDyPx / fullSpanPx).coerceIn(0f, 1f)
+    }
+
+    fun shouldCommitMinimize(
+        totalDyPx: Float,
+        velocityYPxPerSec: Float,
+        thresholdPx: Float,
+        containerHeightPx: Float
+    ): Boolean {
+        if (totalDyPx <= 0f) return false
+        val distanceTrigger = maxOf(thresholdPx, containerHeightPx * 0.16f)
+        return totalDyPx >= distanceTrigger || velocityYPxPerSec >= 650f
+    }
+}
+
 suspend fun PointerInputScope.detectMultiAxisAndPinchGestures(
     onTwoFingerTap: () -> Unit = {},
     onPinch: (zoomFactor: Float) -> Unit = {},

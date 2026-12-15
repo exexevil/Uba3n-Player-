@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -43,6 +44,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -80,8 +82,9 @@ fun GestureManagerScreen(
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val gestures = settings.gestures
 
-    var selectedCategory by remember { mutableStateOf<GestureCategory?>(null) }
-    var editingGestureId by remember { mutableStateOf<GestureId?>(null) }
+    var selectedCategory by rememberSaveable { mutableStateOf<GestureCategory?>(null) }
+    var editingGestureId by rememberSaveable { mutableStateOf<GestureId?>(null) }
+    val listState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
 
     val conflicts = remember(gestures) { GestureConflictDetector.detect(gestures) }
     val displayedIds = remember(selectedCategory) {
@@ -112,6 +115,7 @@ fun GestureManagerScreen(
     }
 
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
             start = 16.dp,

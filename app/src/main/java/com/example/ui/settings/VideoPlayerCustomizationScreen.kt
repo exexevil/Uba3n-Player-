@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -36,10 +38,13 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,7 +73,14 @@ import com.example.ui.player.CustomizableSeekBarSection
 import com.example.ui.player.PlayerOverlayStateSnapshot
 import com.example.ui.player.actionIconFor
 import com.example.ui.theme.LocalGlassTokens
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import kotlin.math.roundToInt
+
+private val PlayerCustomizationJson = Json {
+    ignoreUnknownKeys = true
+    encodeDefaults = true
+}
 
 private enum class PlayerCustomizeSection(val label: String) {
     ACTIONS("Actions & Zones"),
@@ -89,17 +101,51 @@ fun VideoPlayerCustomizationScreen(
         settings.videoPlayerCustomization.normalized()
     }
 
-    var previousSnapshot by remember { mutableStateOf(savedConfig) }
-    var draftConfig by remember(savedConfig) { mutableStateOf(savedConfig) }
-    var activeSection by remember { mutableStateOf(PlayerCustomizeSection.ACTIONS) }
-    var selectedZoneFilter by remember { mutableStateOf<PlayerControlZone?>(null) }
-    var expandedZoneEditorId by remember { mutableStateOf<VideoPlayerActionId?>(null) }
+    var previousSnapshotJson by rememberSaveable {
+        mutableStateOf(PlayerCustomizationJson.encodeToString(savedConfig))
+    }
+    var draftConfigJson by rememberSaveable {
+        mutableStateOf(PlayerCustomizationJson.encodeToString(savedConfig))
+    }
+    var draftConfig by remember {
+        mutableStateOf(
+            runCatching {
+                PlayerCustomizationJson.decodeFromString<VideoPlayerCustomizationConfig>(draftConfigJson).normalized()
+            }.getOrElse { savedConfig }
+        )
+    }
+    val updateDraft: (VideoPlayerCustomizationConfig) -> Unit = { next ->
+        draftConfig = next
+        draftConfigJson = PlayerCustomizationJson.encodeToString(next)
+    }
+    var previousSnapshot by remember {
+        mutableStateOf(
+            runCatching {
+                PlayerCustomizationJson.decodeFromString<VideoPlayerCustomizationConfig>(previousSnapshotJson).normalized()
+            }.getOrElse { savedConfig }
+        )
+    }
+    val updatePrevious: (VideoPlayerCustomizationConfig) -> Unit = { prev ->
+        previousSnapshot = prev
+        previousSnapshotJson = PlayerCustomizationJson.encodeToString(prev)
+    }
+    LaunchedEffect(draftConfig) {
+        draftConfigJson = PlayerCustomizationJson.encodeToString(draftConfig)
+    }
+    LaunchedEffect(previousSnapshot) {
+        previousSnapshotJson = PlayerCustomizationJson.encodeToString(previousSnapshot)
+    }
 
-    var previewPlaying by remember { mutableStateOf(true) }
-    var previewFullscreen by remember { mutableStateOf(false) }
-    var previewLocked by remember { mutableStateOf(false) }
-    var previewSpeedIndex by remember { mutableStateOf(2) }
-    var previewFraction by remember { mutableFloatStateOf(0.42f) }
+    var activeSection by rememberSaveable { mutableStateOf(PlayerCustomizeSection.ACTIONS) }
+    var selectedZoneFilter by rememberSaveable { mutableStateOf<PlayerControlZone?>(null) }
+    var expandedZoneEditorId by rememberSaveable { mutableStateOf<VideoPlayerActionId?>(null) }
+
+    var previewPlaying by rememberSaveable { mutableStateOf(true) }
+    var previewFullscreen by rememberSaveable { mutableStateOf(false) }
+    var previewLocked by rememberSaveable { mutableStateOf(false) }
+    var previewSpeedIndex by rememberSaveable { mutableIntStateOf(2) }
+    var previewFraction by rememberSaveable { mutableFloatStateOf(0.42f) }
+    val listState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
 
     val resolvedSpeeds = draftConfig.resolvedSpeedPresets()
     val previewSpeed = resolvedSpeeds.getOrElse(previewSpeedIndex.coerceIn(0, resolvedSpeeds.lastIndex)) { 1.0f }
@@ -136,20 +182,9 @@ fun VideoPlayerCustomizationScreen(
         draftConfig.normalized().actions.groupBy { it.zone }.mapValues { it.value.size }
     }
 
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .testTag("video_player_customization_screen"),
-        contentPadding = PaddingValues(
-            start = 16.dp,
-            end = 16.dp,
-            top = 4.dp,
-            bottom = bottomContentPadding + 28.dp
-        ),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        // Real-time Interactive Player Overlay Preview
-        item(key = "live_preview") {
+    @Composable
+    fun LivePreviewSection() {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             GlassSurface(modifier = Modifier.fillMaxWidth(), strong = true, enableShadow = false) {
                 Column(
                     modifier = Modifier.padding(12.dp),
@@ -221,19 +256,16 @@ fun VideoPlayerCustomizationScreen(
                     }
                 }
             }
-        }
 
-        // Save / Restore Previous / Reset Default Bar
-        item(key = "save_restore_bar") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Button(
                     onClick = {
-                        previousSnapshot = savedConfig
+                        updatePrevious(savedConfig)
                         val normalized = draftConfig.normalized()
-                        draftConfig = normalized
+                        updateDraft(normalized)
                         viewModel.updateVideoPlayerCustomization(normalized)
                     },
                     modifier = Modifier
@@ -246,7 +278,7 @@ fun VideoPlayerCustomizationScreen(
                 }
                 OutlinedButton(
                     onClick = {
-                        draftConfig = previousSnapshot
+                        updateDraft(previousSnapshot)
                         viewModel.updateVideoPlayerCustomization(previousSnapshot)
                         viewModel.showMessage("Restored previous player configuration.")
                     },
@@ -260,9 +292,9 @@ fun VideoPlayerCustomizationScreen(
                 }
                 OutlinedButton(
                     onClick = {
-                        previousSnapshot = draftConfig.normalized()
+                        updatePrevious(draftConfig.normalized())
                         val defaults = VideoPlayerCustomizationConfig()
-                        draftConfig = defaults
+                        updateDraft(defaults)
                         viewModel.updateVideoPlayerCustomization(defaults)
                         viewModel.showMessage("Video player controls reset to defaults.")
                     },
@@ -272,25 +304,58 @@ fun VideoPlayerCustomizationScreen(
                 }
             }
         }
+    }
 
-        // Section Tabs
-        item(key = "section_tabs") {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                PlayerCustomizeSection.entries.forEach { sec ->
-                    GlassChip(
-                        label = sec.label,
-                        selected = activeSection == sec,
-                        onClick = { activeSection = sec },
-                        testTag = "player_cust_tab_${sec.name.lowercase()}"
-                    )
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("video_player_customization_screen")
+    ) {
+        val pinPreview = maxHeight >= 520.dp
+        Column(modifier = Modifier.fillMaxSize()) {
+            if (pinPreview) {
+                Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                    LivePreviewSection()
                 }
             }
-        }
 
-        when (activeSection) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = 6.dp,
+                    bottom = bottomContentPadding + 28.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (!pinPreview) {
+                    item(key = "live_preview_scrollable") {
+                        LivePreviewSection()
+                    }
+                }
+
+                // Section Tabs
+                item(key = "section_tabs") {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        PlayerCustomizeSection.entries.forEach { sec ->
+                            GlassChip(
+                                label = sec.label,
+                                selected = activeSection == sec,
+                                onClick = { activeSection = sec },
+                                testTag = "player_cust_tab_${sec.name.lowercase()}"
+                            )
+                        }
+                    }
+                }
+
+                when (activeSection) {
             PlayerCustomizeSection.ACTIONS -> {
                 item(key = "zone_filters") {
                     FlowRow(
@@ -689,6 +754,8 @@ fun VideoPlayerCustomizationScreen(
                             onCheckedChange = { draftConfig = draftConfig.copy(autoHide = ah.copy(keepVisibleWhilePaused = it)) }
                         )
                     }
+                }
+            }
                 }
             }
         }

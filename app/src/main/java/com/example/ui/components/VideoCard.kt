@@ -114,9 +114,21 @@ fun VideoMediaCard(
             .crossfade(true)
             .build()
     }
-    val metaText = remember(item.mediaKey, item.artist, item.folderName, item.dateAddedSec, libraryPrefs.showDateInfo) {
+    val metaText = remember(
+        item.mediaKey,
+        item.artist,
+        item.folderName,
+        item.dateAddedSec,
+        item.width,
+        item.height,
+        item.sizeBytes,
+        libraryPrefs.showDateInfo,
+        libraryPrefs.showResolution,
+        libraryPrefs.showFileSize
+    ) {
         buildYoutubeStyleMeta(item, libraryPrefs)
     }
+    val cardCorner = libraryPrefs.cardCornerRadiusDp.coerceIn(8f, 32f).dp
 
     val latestGestures by rememberUpdatedState(gesturesConfig)
     val latestOnPlay by rememberUpdatedState(onPlay)
@@ -222,8 +234,9 @@ fun VideoMediaCard(
                     secondaryColor = glowSecondary,
                     enabled = cardGlowEnabled,
                     intensity = ambientConfig.intensity * 0.78f,
-                    cornerRadius = tokens.cornerRadius
+                    cornerRadius = cardCorner
                 ),
+            cornerRadius = cardCorner,
             accentBorderColor = if (cardGlowEnabled) glowPrimary else null,
             enableShadow = false
         ) {
@@ -246,13 +259,15 @@ fun VideoMediaCard(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
-                    DurationBadge(
-                        text = item.formattedDuration,
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(6.dp)
-                    )
-                    if (item.progressFraction > 0.02f) {
+                    if (libraryPrefs.showThumbnailDuration) {
+                        DurationBadge(
+                            text = item.formattedDuration,
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(6.dp)
+                        )
+                    }
+                    if (libraryPrefs.showThumbnailProgress && item.progressFraction > 0.02f) {
                         LinearProgressIndicator(
                             progress = { item.progressFraction },
                             color = glowPrimary,
@@ -313,8 +328,9 @@ fun VideoMediaCard(
                     secondaryColor = glowSecondary,
                     enabled = cardGlowEnabled,
                     intensity = ambientConfig.intensity * 0.80f,
-                    cornerRadius = tokens.cornerRadius
+                    cornerRadius = cardCorner
                 ),
+            cornerRadius = cardCorner,
             accentBorderColor = if (cardGlowEnabled) glowPrimary else null,
             enableShadow = false
         ) {
@@ -323,7 +339,7 @@ fun VideoMediaCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .aspectRatio(16f / 9f)
-                        .clip(RoundedCornerShape(topStart = tokens.cornerRadius, topEnd = tokens.cornerRadius))
+                        .clip(RoundedCornerShape(topStart = cardCorner, topEnd = cardCorner))
                         .background(
                             Brush.linearGradient(
                                 listOf(
@@ -351,13 +367,15 @@ fun VideoMediaCard(
                                 )
                             )
                     )
-                    DurationBadge(
-                        text = item.formattedDuration,
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(10.dp)
-                    )
-                    if (item.progressFraction > 0.02f) {
+                    if (libraryPrefs.showThumbnailDuration) {
+                        DurationBadge(
+                            text = item.formattedDuration,
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(10.dp)
+                        )
+                    }
+                    if (libraryPrefs.showThumbnailProgress && item.progressFraction > 0.02f) {
                         LinearProgressIndicator(
                             progress = { item.progressFraction },
                             color = glowPrimary,
@@ -512,6 +530,12 @@ private val CARD_DATE_FORMAT = object : ThreadLocal<SimpleDateFormat>() {
 private fun buildYoutubeStyleMeta(item: MediaItemModel, prefs: LibraryPreferences): String {
     val channelOrArtist = item.artist.takeIf { it.isNotBlank() && it != "<unknown>" } ?: item.folderName
     val parts = mutableListOf(channelOrArtist)
+    if (prefs.showResolution) {
+        item.resolutionLabel?.let { parts.add(it) }
+    }
+    if (prefs.showFileSize && item.sizeBytes > 0L) {
+        parts.add(item.formattedSize)
+    }
     if (prefs.showDateInfo && item.dateAddedSec > 0L) {
         val dateStr = CARD_DATE_FORMAT.get()?.format(Date(item.dateAddedSec * 1000L)).orEmpty()
         if (dateStr.isNotEmpty()) parts.add(dateStr)

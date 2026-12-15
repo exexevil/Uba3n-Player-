@@ -46,6 +46,7 @@ class MainActivity : ComponentActivity() {
     private val viewModel: LuminaViewModel by viewModels()
     private val isInPipModeFlow = MutableStateFlow(false)
     private var latestVideoSourceRect: Rect? = null
+    private var exitingPipPendingLifecycleStop = false
 
     private val pipActionReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -144,6 +145,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        exitingPipPendingLifecycleStop = false
         viewModel.onPermissionsResult()
     }
 
@@ -156,9 +158,14 @@ class MainActivity : ComponentActivity() {
             } else {
                 isInPipModeFlow.value
             }
-            // Pause standalone video if the user dismissed PiP or backgrounded without Audio Mode.
+            if (!inPip && exitingPipPendingLifecycleStop) {
+                exitingPipPendingLifecycleStop = false
+                viewModel.playback.onSystemPipDismissed()
+                return
+            }
+            // Pause standalone video if the user backgrounded without PiP or Audio Mode.
             if (!inPip &&
-                pb.displayMode == PlayerDisplayMode.FULL_VIDEO &&
+                (pb.displayMode == PlayerDisplayMode.FULL_VIDEO || pb.displayMode == PlayerDisplayMode.MINI_PLAYER) &&
                 pb.currentItem?.type == MediaType.VIDEO &&
                 !pb.preferAudioModeOnExpand
             ) {
@@ -185,7 +192,14 @@ class MainActivity : ComponentActivity() {
         newConfig: Configuration
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        val wasInPip = isInPipModeFlow.value
         isInPipModeFlow.value = isInPictureInPictureMode
+        if (isInPictureInPictureMode) {
+            exitingPipPendingLifecycleStop = false
+        } else if (wasInPip) {
+            exitingPipPendingLifecycleStop = true
+            viewModel.playback.onReturnedFromSystemPip()
+        }
     }
 
     private fun triggerManualPip() {

@@ -611,18 +611,50 @@ class PlaybackController(
     fun minimizeToMiniPlayer() {
         val current = _state.value.currentItem ?: return
         val wasAudio = _state.value.displayMode == PlayerDisplayMode.AUDIO_MODE || current.type == MediaType.AUDIO
-        if (wasAudio) {
+        _state.update {
+            it.copy(
+                displayMode = PlayerDisplayMode.MINI_PLAYER,
+                preferAudioModeOnExpand = wasAudio,
+                audioMiniBannerDismissed = false,
+                isFullscreen = false,
+                isControlsLocked = false,
+                orientationMode = PlayerOrientationMode.PORTRAIT
+            )
+        }
+    }
+
+    fun onReturnedFromSystemPip() {
+        val current = _state.value.currentItem ?: return
+        if (current.type == MediaType.VIDEO && !_state.value.preferAudioModeOnExpand) {
             _state.update {
                 it.copy(
                     displayMode = PlayerDisplayMode.MINI_PLAYER,
-                    preferAudioModeOnExpand = true,
+                    preferAudioModeOnExpand = false,
                     audioMiniBannerDismissed = false,
                     isFullscreen = false,
-                    isControlsLocked = false
+                    isControlsLocked = false,
+                    orientationMode = PlayerOrientationMode.PORTRAIT
                 )
             }
-        } else {
-            exitVideoPlayer()
+        }
+    }
+
+    fun onSystemPipDismissed() {
+        val current = _state.value.currentItem ?: return
+        if (current.type == MediaType.VIDEO && !_state.value.preferAudioModeOnExpand) {
+            persistCurrentPositionNow()
+            withController { mc ->
+                if (mc.isPlaying) mc.pause()
+            }
+            _state.update {
+                it.copy(
+                    displayMode = PlayerDisplayMode.HIDDEN,
+                    isPlaying = false,
+                    isFullscreen = false,
+                    isControlsLocked = false,
+                    orientationMode = PlayerOrientationMode.PORTRAIT
+                )
+            }
         }
     }
 

@@ -32,7 +32,8 @@ enum class GestureAction(val displayName: String) {
     ENTER_FULLSCREEN("Enter Fullscreen"),
     EXIT_FULLSCREEN("Exit Fullscreen"),
     TOGGLE_FULLSCREEN("Toggle Fullscreen"),
-    MINIMIZE_TO_MINI_PLAYER("Enter Picture-in-Picture"),
+    MINIMIZE_TO_MINI_PLAYER("Minimize to Mini-Player"),
+    ENTER_PIP("Enter Picture-in-Picture"),
     TOGGLE_ORIENTATION("Toggle Portrait / Landscape"),
     TOGGLE_LOCK("Lock / Unlock Controls"),
     TOGGLE_MUTE("Toggle Mute"),
@@ -210,6 +211,7 @@ enum class GestureId(
         allowedActions = listOf(
             GestureAction.EXIT_FULLSCREEN,
             GestureAction.MINIMIZE_TO_MINI_PLAYER,
+            GestureAction.ENTER_PIP,
             GestureAction.TOGGLE_ORIENTATION,
             GestureAction.NONE
         )

@@ -680,12 +680,22 @@ data class LastWatchedMediaSnapshot(
 )
 
 @Serializable
+data class SystemUiPreferences(
+    val showSystemStatusBar: Boolean = true
+)
+
+@Serializable
 data class LibraryPreferences(
     val compactCards: Boolean = false,
     val showDateInfo: Boolean = true,
     val showFileSize: Boolean = true,
     val showResolution: Boolean = true,
-    val autoScanOnLaunch: Boolean = true
+    val autoScanOnLaunch: Boolean = true,
+    val defaultSortOption: MediaSortOption = MediaSortOption.DATE_DESC,
+    val cardCornerRadiusDp: Float = 22f,
+    val showThumbnailDuration: Boolean = true,
+    val showThumbnailProgress: Boolean = true,
+    val ambientHeaderLighting: Boolean = true
 )
 
 @Serializable
@@ -701,6 +711,7 @@ data class LuminaSettingsSnapshot(
     val performance: PerformancePreferences = PerformancePreferences(),
     val appIcon: AppIconVariant = AppIconVariant.ORIGINAL,
     val libraryPrefs: LibraryPreferences = LibraryPreferences(),
+    val systemUiPrefs: SystemUiPreferences = SystemUiPreferences(),
     val actionBar: PlaybackActionBarConfig = PlaybackActionBarConfig(),
     val gestures: GesturePreferencesConfig = GesturePreferencesConfig(),
     val videoPlayerCustomization: VideoPlayerCustomizationConfig = VideoPlayerCustomizationConfig(),

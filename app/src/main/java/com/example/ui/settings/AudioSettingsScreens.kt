@@ -1,6 +1,9 @@
 package com.example.ui.settings
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -12,7 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -30,6 +32,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -74,34 +77,55 @@ fun AudioMiniPlayerSettingsView(
         )
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp)
-            .padding(bottom = bottomContentPadding + 24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Text(
-            text = "Live Audio Mini-Player Preview",
-            style = MaterialTheme.typography.titleSmall,
-            color = tokens.textPrimary
-        )
-        AudioMiniPlayer(
-            item = sampleTrack,
-            isPlaying = true,
-            positionMs = 86_000L,
-            durationMs = 215_000L,
-            prefs = a,
-            ambientConfig = settings.ambient,
-            ambientEngine = viewModel.ambientEngine,
-            gesturesConfig = settings.gestures,
-            onExpand = {},
-            onTogglePlayPause = {},
-            onPrevious = {},
-            onNext = {},
-            onClose = {}
-        )
+    val scrollState = rememberSaveable(saver = ScrollState.Saver) { ScrollState(0) }
+
+    @Composable
+    fun MiniPreviewBlock() {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                text = "Live Audio Mini-Player Preview",
+                style = MaterialTheme.typography.titleSmall,
+                color = tokens.textPrimary
+            )
+            AudioMiniPlayer(
+                item = sampleTrack,
+                isPlaying = true,
+                positionMs = 86_000L,
+                durationMs = 215_000L,
+                prefs = a,
+                ambientConfig = settings.ambient,
+                ambientEngine = viewModel.ambientEngine,
+                gesturesConfig = settings.gestures,
+                onExpand = {},
+                onTogglePlayPause = {},
+                onPrevious = {},
+                onNext = {},
+                onClose = {}
+            )
+        }
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val pinPreview = maxHeight >= 480.dp
+        Column(modifier = Modifier.fillMaxSize()) {
+            if (pinPreview) {
+                Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                    MiniPreviewBlock()
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .verticalScroll(scrollState)
+                    .padding(horizontal = 16.dp)
+                    .padding(top = 6.dp, bottom = bottomContentPadding + 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (!pinPreview) {
+                    MiniPreviewBlock()
+                }
 
         GlassSurface(modifier = Modifier.fillMaxWidth(), strong = true) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -262,51 +286,51 @@ fun AudioMiniPlayerSettingsView(
             }
         }
 
-        SettingsToggleCard("Dynamic Artwork Colors", "Extract glow & gradient colors from active album art", a.miniPlayerUseDynamicColors) {
+        SettingsToggleCard("Dynamic Artwork Colors", "Extract glow & gradient colors from active album art", a.miniPlayerUseDynamicColors, onCheckedChange = {
             viewModel.updateAudioModePrefs(a.copy(miniPlayerUseDynamicColors = it))
-        }
-        SettingsToggleCard("Gradient Surface Fill", "Subtle horizontal ambient gradient across mini-player", a.miniPlayerUseGradient) {
+        })
+        SettingsToggleCard("Gradient Surface Fill", "Subtle horizontal ambient gradient across mini-player", a.miniPlayerUseGradient, onCheckedChange = {
             viewModel.updateAudioModePrefs(a.copy(miniPlayerUseGradient = it))
-        }
-        SettingsToggleCard("Ambient Accent Border", "Color border edge using active track palette", a.miniPlayerAccentBorder) {
+        })
+        SettingsToggleCard("Ambient Accent Border", "Color border edge using active track palette", a.miniPlayerAccentBorder, onCheckedChange = {
             viewModel.updateAudioModePrefs(a.copy(miniPlayerAccentBorder = it))
-        }
-        SettingsToggleCard("Show Album Artwork", "Display album art or video frame in mini-player", a.miniPlayerShowArtwork) {
+        })
+        SettingsToggleCard("Show Album Artwork", "Display album art or video frame in mini-player", a.miniPlayerShowArtwork, onCheckedChange = {
             viewModel.updateAudioModePrefs(a.copy(miniPlayerShowArtwork = it))
-        }
-        SettingsToggleCard("Spinning Vinyl Artwork", "Rotate circular artwork disc while playing", a.miniPlayerSpinArtwork) {
+        })
+        SettingsToggleCard("Spinning Vinyl Artwork", "Rotate circular artwork disc while playing", a.miniPlayerSpinArtwork, onCheckedChange = {
             viewModel.updateAudioModePrefs(a.copy(miniPlayerSpinArtwork = it))
-        }
-        SettingsToggleCard("Show Song Title", "Display active track or video title", a.miniPlayerShowTitle) {
+        })
+        SettingsToggleCard("Show Song Title", "Display active track or video title", a.miniPlayerShowTitle, onCheckedChange = {
             viewModel.updateAudioModePrefs(a.copy(miniPlayerShowTitle = it))
-        }
-        SettingsToggleCard("Show Artist Name", "Display artist or album subtitle", a.miniPlayerShowArtist) {
+        })
+        SettingsToggleCard("Show Artist Name", "Display artist or album subtitle", a.miniPlayerShowArtist, onCheckedChange = {
             viewModel.updateAudioModePrefs(a.copy(miniPlayerShowArtist = it))
-        }
-        SettingsToggleCard("Show Play / Pause Button", "Include quick play/pause button", a.miniPlayerShowPlayPause) {
+        })
+        SettingsToggleCard("Show Play / Pause Button", "Include quick play/pause button", a.miniPlayerShowPlayPause, onCheckedChange = {
             viewModel.updateAudioModePrefs(a.copy(miniPlayerShowPlayPause = it))
-        }
-        SettingsToggleCard("Show Next / Previous Controls", "Include skip track controls", a.miniPlayerShowNextPrev) {
+        })
+        SettingsToggleCard("Show Next / Previous Controls", "Include skip track controls", a.miniPlayerShowNextPrev, onCheckedChange = {
             viewModel.updateAudioModePrefs(a.copy(miniPlayerShowNextPrev = it))
-        }
-        SettingsToggleCard("Show Expand Button", "Show dedicated button to open full Audio Mode", a.miniPlayerShowExpand) {
+        })
+        SettingsToggleCard("Show Expand Button", "Show dedicated button to open full Audio Mode", a.miniPlayerShowExpand, onCheckedChange = {
             viewModel.updateAudioModePrefs(a.copy(miniPlayerShowExpand = it))
-        }
-        SettingsToggleCard("Show Dismiss / Close Button", "Show X button on Audio Mini-Player", a.miniPlayerShowClose) {
+        })
+        SettingsToggleCard("Show Dismiss / Close Button", "Show X button on Audio Mini-Player", a.miniPlayerShowClose, onCheckedChange = {
             viewModel.updateAudioModePrefs(a.copy(miniPlayerShowClose = it))
-        }
-        SettingsToggleCard("Show Progress Bar", "Thin ambient gradient track progress bar", a.miniPlayerShowProgress) {
+        })
+        SettingsToggleCard("Show Progress Bar", "Thin ambient gradient track progress bar", a.miniPlayerShowProgress, onCheckedChange = {
             viewModel.updateAudioModePrefs(a.copy(miniPlayerShowProgress = it))
-        }
-        SettingsToggleCard("Tap Anywhere to Expand", "Tapping the bar opens full Audio Mode", a.miniPlayerTapToExpand) {
+        })
+        SettingsToggleCard("Tap Anywhere to Expand", "Tapping the bar opens full Audio Mode", a.miniPlayerTapToExpand, onCheckedChange = {
             viewModel.updateAudioModePrefs(a.copy(miniPlayerTapToExpand = it))
-        }
-        SettingsToggleCard("Dismiss Keeps Audio Playing", "Closing mini-player hides the banner without stopping audio", a.miniPlayerDismissKeepsPlayback) {
+        })
+        SettingsToggleCard("Dismiss Keeps Audio Playing", "Closing mini-player hides the banner without stopping audio", a.miniPlayerDismissKeepsPlayback, onCheckedChange = {
             viewModel.updateAudioModePrefs(a.copy(miniPlayerDismissKeepsPlayback = it))
-        }
-        SettingsToggleCard("Compact Layout Mode", "Streamlined compact bar", a.miniPlayerCompactLayout) {
+        })
+        SettingsToggleCard("Compact Layout Mode", "Streamlined compact bar", a.miniPlayerCompactLayout, onCheckedChange = {
             viewModel.updateAudioModePrefs(a.copy(miniPlayerCompactLayout = it))
-        }
+        })
 
         OutlinedButton(
             onClick = {
@@ -352,6 +376,8 @@ fun AudioMiniPlayerSettingsView(
             Spacer(modifier = Modifier.width(6.dp))
             Text("Reset Audio Mini-Player Defaults")
         }
+            }
+        }
     }
 }
 
@@ -368,11 +394,12 @@ fun EqualizerSettingsView(
     val activeSleep by audioEffects.activeSleepOption.collectAsStateWithLifecycle()
     val sleepRemainingMs by audioEffects.sleepRemainingMs.collectAsStateWithLifecycle()
     val stopAfterTrack by audioEffects.stopAfterCurrentTrack.collectAsStateWithLifecycle()
+    val scrollState = rememberSaveable(saver = ScrollState.Saver) { ScrollState(0) }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scrollState)
             .padding(horizontal = 16.dp)
             .padding(bottom = bottomContentPadding + 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)

@@ -44,6 +44,7 @@ import com.example.domain.model.SubtitleCue
 import com.example.domain.model.SubtitleOption
 import com.example.domain.model.SubtitleSourceType
 import com.example.domain.model.SubtitleStyleConfig
+import com.example.domain.model.SystemUiPreferences
 import com.example.domain.model.VideoPlayerCustomizationConfig
 import com.example.playback.AudioEffectsController
 import com.example.playback.PlaybackController
@@ -324,6 +325,7 @@ class LuminaViewModel(application: Application) : AndroidViewModel(application) 
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private var lastLoadedSubtitleMediaKey: String? = null
+    private var lastSyncedSortOption: MediaSortOption? = null
 
     init {
         playback.connect()
@@ -331,6 +333,11 @@ class LuminaViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             settings.collect { snap ->
                 playback.updatePreferences(snap.playerPrefs)
+                val configuredSort = snap.libraryPrefs.defaultSortOption
+                if (configuredSort != lastSyncedSortOption) {
+                    lastSyncedSortOption = configuredSort
+                    _filters.update { it.copy(sortOption = configuredSort) }
+                }
             }
         }
 
@@ -402,7 +409,14 @@ class LuminaViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setSortOption(option: MediaSortOption) {
+        lastSyncedSortOption = option
         _filters.update { it.copy(sortOption = option) }
+        val currentPrefs = settings.value.libraryPrefs
+        if (currentPrefs.defaultSortOption != option) {
+            viewModelScope.launch {
+                settingsRepo.updateLibraryPrefs(currentPrefs.copy(defaultSortOption = option))
+            }
+        }
     }
 
     fun setSelectedFolder(folderName: String?) {
@@ -815,6 +829,10 @@ class LuminaViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch { settingsRepo.updateLibraryPrefs(config) }
     }
 
+    fun updateSystemUiPrefs(config: SystemUiPreferences) {
+        viewModelScope.launch { settingsRepo.updateSystemUiPrefs(config) }
+    }
+
     fun updateActionBar(config: PlaybackActionBarConfig) {
         viewModelScope.launch { settingsRepo.updateActionBar(config) }
     }
@@ -1069,15 +1087,18 @@ class LuminaViewModel(application: Application) : AndroidViewModel(application) 
         _snackbarMessage.value = null
     }
 
-    private fun sortMedia(list: List<MediaItemModel>, sort: MediaSortOption): List<MediaItemModel> {
-        return when (sort) {
-            MediaSortOption.NAME_ASC -> list.sortedBy { it.title.lowercase() }
-            MediaSortOption.DATE_DESC -> list.sortedByDescending { it.dateAddedSec }
-            MediaSortOption.DURATION_DESC -> list.sortedByDescending { it.durationMs }
-            MediaSortOption.SIZE_DESC -> list.sortedByDescending { it.sizeBytes }
-            MediaSortOption.RECENTLY_PLAYED -> list.sortedWith(
-                compareByDescending<MediaItemModel> { it.lastPlayedAt }.thenByDescending { it.dateAddedSec }
-            )
-        }
+    private fun sortMedia(list: List<MediaItemModel>, sort: MediaSortOption): List<MediaItemModel> =
+        com.example.ui.sortMedia(list, sort)
+}
+
+internal fun sortMedia(list: List<MediaItemModel>, sort: MediaSortOption): List<MediaItemModel> {
+    return when (sort) {
+        MediaSortOption.NAME_ASC -> list.sortedBy { it.title.lowercase() }
+        MediaSortOption.DATE_DESC -> list.sortedByDescending { it.dateAddedSec }
+        MediaSortOption.DURATION_DESC -> list.sortedByDescending { it.durationMs }
+        MediaSortOption.SIZE_DESC -> list.sortedByDescending { it.sizeBytes }
+        MediaSortOption.RECENTLY_PLAYED -> list.sortedWith(
+            compareByDescending<MediaItemModel> { it.lastPlayedAt }.thenByDescending { it.dateAddedSec }
+        )
     }
 }
