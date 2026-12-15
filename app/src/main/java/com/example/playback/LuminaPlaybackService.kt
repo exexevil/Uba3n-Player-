@@ -3,16 +3,25 @@ package com.example.playback
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import com.example.LuminaApplication
 import com.example.MainActivity
 import com.example.R
 
@@ -20,21 +29,99 @@ import com.example.R
 class LuminaPlaybackService : MediaSessionService() {
 
     private var mediaSession: MediaSession? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var effectsController: AudioEffectsController? = null
+
+    private val crossfadeRunnable = object : Runnable {
+        override fun run() {
+            val player = mediaSession?.player
+            val cfg = effectsController?.config?.value
+            if (player != null && cfg != null && cfg.crossfadeEnabled && player.isPlaying) {
+                val dur = player.duration
+                val pos = player.currentPosition
+                val remaining = if (dur > 0L) dur - pos else Long.MAX_VALUE
+                val fadeWindow = cfg.crossfadeMs.toLong().coerceIn(400L, 6000L)
+                val targetVol = when {
+                    remaining in 0L..fadeWindow -> (remaining.toFloat() / fadeWindow.toFloat()).coerceIn(0.15f, 1f)
+                    pos in 0L..(fadeWindow / 2L) -> (pos.toFloat() / (fadeWindow / 2f).coerceAtLeast(1f)).coerceIn(0.35f, 1f)
+                    else -> 1f
+                }
+                if (kotlin.math.abs(player.volume - targetVol) > 0.02f) {
+                    player.volume = targetVol
+                }
+            } else if (player != null && player.volume < 0.99f) {
+                player.volume = 1f
+            }
+            mainHandler.postDelayed(this, 120L)
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
 
+        val app = application as? LuminaApplication
+        val fx = app?.audioEffectsController
+        effectsController = fx
+
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
-            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
 
-        val player = ExoPlayer.Builder(this)
+        val renderersFactory = object : DefaultRenderersFactory(this) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean
+            ): AudioSink? {
+                val processors = fx?.let { arrayOf(it.balanceAudioProcessor) } ?: emptyArray()
+                return DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setAudioProcessors(processors)
+                    .build()
+            }
+        }
+
+        val player = ExoPlayer.Builder(this, renderersFactory)
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
+
+        fx?.attachToSession(player.audioSessionId)
+        fx?.setSleepPauseHandler {
+            mainHandler.post {
+                player.pause()
+            }
+        }
+
+        player.addListener(object : Player.Listener {
+            override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                fx?.attachToSession(audioSessionId)
+            }
+
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && fx?.consumeStopAfterCurrentTrack() == true) {
+                    player.pause()
+                    player.seekTo(0L)
+                }
+                if (fx?.config?.value?.gaplessEnabled == false) {
+                    player.volume = 0.85f
+                } else {
+                    player.volume = 1f
+                }
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_ENDED && fx?.consumeStopAfterCurrentTrack() == true) {
+                    player.pause()
+                }
+            }
+        })
+
+        mainHandler.post(crossfadeRunnable)
 
         val launchIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -70,6 +157,9 @@ class LuminaPlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        mainHandler.removeCallbacks(crossfadeRunnable)
+        effectsController?.setSleepPauseHandler(null)
+        effectsController?.detachSession()
         mediaSession?.run {
             player.release()
             release()

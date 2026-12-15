@@ -1,6 +1,11 @@
 package com.example
 
+import com.example.domain.model.AnimationQuality
+import com.example.domain.model.AppIconVariant
+import com.example.domain.model.AudioMiniPlayerPreset
 import com.example.domain.model.AudioModePreferences
+import com.example.domain.model.EqualizerConfig
+import com.example.domain.model.EqualizerPreset
 import com.example.domain.model.GestureAction
 import com.example.domain.model.GestureConflictDetector
 import com.example.domain.model.GestureId
@@ -13,11 +18,13 @@ import com.example.domain.model.LuminaBackupV1
 import com.example.domain.model.LuminaSettingsSnapshot
 import com.example.domain.model.MediaItemModel
 import com.example.domain.model.MediaType
-import com.example.domain.model.MiniPlayerAlignment
 import com.example.domain.model.MiniPlayerConfig
-import com.example.domain.model.MiniPlayerGeometry
 import com.example.domain.model.MiniPlayerLayoutMode
 import com.example.domain.model.MiniPlayerSizePreset
+import com.example.domain.model.NavBarConfig
+import com.example.domain.model.NavTabIconStyle
+import com.example.domain.model.PerformancePreferences
+import com.example.domain.model.PipAspectRatioOption
 import com.example.domain.model.PlaybackActionBarConfig
 import com.example.domain.model.PlaybackActionId
 import com.example.domain.model.PlayerOrientationMode
@@ -27,6 +34,9 @@ import com.example.domain.model.formatFileSize
 import com.example.gestures.effectiveSwipeDistancePx
 import com.example.gestures.effectiveThresholdPx
 import com.example.gestures.matches
+import com.example.playback.PipController
+import com.example.playback.PlaybackUiState
+import com.example.playback.PlayerDisplayMode
 import com.example.playback.QueueShuffleHelper
 import com.example.subtitles.SubtitleCueParser
 import com.example.ui.ContinueWatchingResolver
@@ -51,7 +61,7 @@ class ExampleUnitTest {
         val srt = """
             1
             00:00:01,000 --> 00:00:04,000
-            <i>Hello Lumina</i>
+            <i>Hello Diablo</i>
 
             2
             00:00:05,500 --> 00:00:08,000
@@ -59,10 +69,10 @@ class ExampleUnitTest {
         """.trimIndent()
         val srtCues = SubtitleCueParser.parse(srt, "srt")
         assertEquals(2, srtCues.size)
-        assertEquals("Hello Lumina", srtCues[0].text)
-        assertEquals("Hello Lumina", SubtitleCueParser.findActiveCueText(srtCues, 2000L, 0L))
+        assertEquals("Hello Diablo", srtCues[0].text)
+        assertEquals("Hello Diablo", SubtitleCueParser.findActiveCueText(srtCues, 2000L, 0L))
         assertNull(SubtitleCueParser.findActiveCueText(srtCues, 2000L, 1500L))
-        assertEquals("Hello Lumina", SubtitleCueParser.findActiveCueText(srtCues, 3000L, 1500L))
+        assertEquals("Hello Diablo", SubtitleCueParser.findActiveCueText(srtCues, 3000L, 1500L))
 
         val vtt = """
             WEBVTT
@@ -100,11 +110,24 @@ class ExampleUnitTest {
             formatVersion = LuminaBackupV1.CURRENT_FORMAT_VERSION,
             settings = LuminaSettingsSnapshot(
                 theme = GlassThemeConfig.fromPreset(GlassThemePreset.AURORA_GLASS),
-                miniPlayer = MiniPlayerConfig(
-                    layoutMode = MiniPlayerLayoutMode.EXPANDED,
-                    widthFraction = 0.88f,
-                    autoHideDelayMs = 1500L,
-                    sizePreset = MiniPlayerSizePreset.LARGE
+                equalizer = EqualizerConfig(
+                    enabled = true,
+                    preset = EqualizerPreset.BASS_BOOST,
+                    bandLevelsMb = EqualizerPreset.BASS_BOOST.bandOffsetsMb,
+                    channelBalance = -0.35f,
+                    crossfadeEnabled = true
+                ),
+                performance = PerformancePreferences(
+                    animationQuality = AnimationQuality.BALANCED,
+                    ambientIntensityCap = 0.75f,
+                    thumbnailCacheMb = 128
+                ),
+                appIcon = AppIconVariant.CRIMSON_NEON,
+                navBar = NavBarConfig(
+                    enabledTabs = listOf("videos", "library", "settings"),
+                    showLabels = false,
+                    barHeightDp = 60f,
+                    tabIconStyles = mapOf("videos" to NavTabIconStyle.GLOW.name)
                 ),
                 actionBar = PlaybackActionBarConfig(
                     actionOrder = listOf(PlaybackActionId.SAVE, PlaybackActionId.LIKE),
@@ -118,10 +141,14 @@ class ExampleUnitTest {
         assertEquals(1, decoded.formatVersion)
         assertEquals(GlassThemePreset.AURORA_GLASS, decoded.settings.theme.preset)
         assertEquals("Aurora Glass", decoded.settings.theme.name)
-        assertEquals(MiniPlayerLayoutMode.EXPANDED, decoded.settings.miniPlayer.layoutMode)
-        assertEquals(0.88f, decoded.settings.miniPlayer.widthFraction, 0.001f)
-        assertEquals(1500L, decoded.settings.miniPlayer.autoHideDelayMs)
-        assertEquals(MiniPlayerSizePreset.LARGE, decoded.settings.miniPlayer.sizePreset)
+        assertTrue(decoded.settings.equalizer.enabled)
+        assertEquals(EqualizerPreset.BASS_BOOST, decoded.settings.equalizer.preset)
+        assertEquals(-0.35f, decoded.settings.equalizer.channelBalance, 0.001f)
+        assertEquals(AnimationQuality.BALANCED, decoded.settings.performance.animationQuality)
+        assertEquals(128, decoded.settings.performance.thumbnailCacheMb)
+        assertEquals(AppIconVariant.CRIMSON_NEON, decoded.settings.appIcon)
+        assertEquals(listOf("videos", "library", "settings"), decoded.settings.navBar.resolvedTabKeys())
+        assertEquals(NavTabIconStyle.GLOW, decoded.settings.navBar.iconStyleFor("videos"))
         assertTrue(PlaybackActionId.DISLIKE in decoded.settings.actionBar.disabledActions)
         assertEquals(
             2.5f,
@@ -132,123 +159,119 @@ class ExampleUnitTest {
 
     @Test
     fun legacySettingsJson_decodesSafelyWithDefaultNewFields() {
-        val legacyMiniJson = """{"sizeScale":1.05,"heightDp":74.0,"cornerRadiusDp":18.0}"""
-        val decodedMini = json.decodeFromString<MiniPlayerConfig>(legacyMiniJson)
-        assertEquals(1.05f, decodedMini.sizeScale, 0.001f)
-        assertEquals(0.96f, decodedMini.widthFraction, 0.001f)
-        assertEquals(MiniPlayerLayoutMode.COMPACT, decodedMini.layoutMode)
-        assertFalse(decodedMini.crossAppOverlayEnabled)
-        assertTrue(decodedMini.autoHideControlsEnabled)
-        assertEquals(1300L, decodedMini.autoHideDelayMs)
-        assertEquals(1300L, decodedMini.resolvedAutoHideDelayMs())
-        assertEquals(MiniPlayerSizePreset.MEDIUM, decodedMini.sizePreset)
-
-        val legacyAudioJson = """{"rotatingArtwork":false,"ambientBackdrop":true}"""
-        val decodedAudio = json.decodeFromString<AudioModePreferences>(legacyAudioJson)
-        assertFalse(decodedAudio.rotatingArtwork)
-        assertTrue(decodedAudio.miniPlayerShowArtwork)
-        assertEquals(72f, decodedAudio.miniPlayerHeightDp, 0.01f)
-        assertTrue(decodedAudio.miniPlayerAutoHideControls)
-        assertEquals(1300L, decodedAudio.miniPlayerAutoHideDelayMs)
-        assertEquals(0.94f, decodedAudio.miniPlayerWidthFraction, 0.001f)
+        val legacyBackupJson = """
+            {
+              "formatVersion": 1,
+              "settings": {
+                "miniPlayer": {
+                  "sizeScale": 1.05,
+                  "heightDp": 74.0,
+                  "cornerRadiusDp": 18.0,
+                  "layoutMode": "EXPANDED"
+                },
+                "audioModePrefs": {
+                  "rotatingArtwork": false,
+                  "ambientBackdrop": true
+                }
+              }
+            }
+        """.trimIndent()
+        val decodedBackup = json.decodeFromString<LuminaBackupV1>(legacyBackupJson)
+        assertEquals(1.05f, decodedBackup.settings.miniPlayer.sizeScale, 0.001f)
+        assertEquals(MiniPlayerLayoutMode.EXPANDED, decodedBackup.settings.miniPlayer.layoutMode)
+        assertEquals(MiniPlayerSizePreset.MEDIUM, decodedBackup.settings.miniPlayer.sizePreset)
+        assertFalse(decodedBackup.settings.audioModePrefs.rotatingArtwork)
+        assertTrue(decodedBackup.settings.audioModePrefs.miniPlayerShowArtwork)
+        assertEquals(AudioMiniPlayerPreset.PREMIUM_GLASS, decodedBackup.settings.audioModePrefs.miniPlayerPreset)
+        assertEquals(AppIconVariant.ORIGINAL, decodedBackup.settings.appIcon)
+        assertEquals(EqualizerPreset.NORMAL, decodedBackup.settings.equalizer.preset)
+        assertEquals(AnimationQuality.ULTRA, decodedBackup.settings.performance.animationQuality)
     }
 
     @Test
-    fun playerPreferencesAndMiniPlayerDefaults_strictlyEnforcePortraitAnd1300MsAutoHide() {
-        val playerPrefs = PlayerPreferences()
-        assertEquals(PlayerOrientationMode.PORTRAIT, playerPrefs.preferredOrientation)
-        assertFalse(playerPrefs.rememberOrientationPreference)
+    fun diabloThemeAndAppIconVariants_defaultsAndCountMatchSpecification() {
+        val defaultTheme = GlassThemeConfig()
+        assertEquals(GlassThemePreset.DIABLO_CRIMSON, defaultTheme.preset)
+        assertEquals(0xFF06060A, defaultTheme.backgroundArgb)
+        assertEquals(0xFFDC2626, defaultTheme.primaryAccentArgb)
+        assertEquals(0xFF8B5CF6, defaultTheme.secondaryAccentArgb)
 
-        val miniConfig = MiniPlayerConfig()
-        assertTrue(miniConfig.autoHideControlsEnabled)
-        assertEquals(1300L, miniConfig.autoHideDelayMs)
-        assertEquals(1300L, miniConfig.resolvedAutoHideDelayMs())
-        assertEquals(500L, miniConfig.copy(autoHideDelayMs = 100L).resolvedAutoHideDelayMs())
-        assertEquals(10_000L, miniConfig.copy(autoHideDelayMs = 30_000L).resolvedAutoHideDelayMs())
+        val builtIn = GlassThemePreset.entries.filter { it != GlassThemePreset.CUSTOM }
+        assertEquals(8, builtIn.size)
+        val configs = builtIn.map { GlassThemeConfig.fromPreset(it) }
+        assertEquals(8, configs.map { it.id }.distinct().size)
+        assertTrue(configs.first { it.preset == GlassThemePreset.CRYSTAL_LIGHT }.isLight)
+        assertFalse(configs.first { it.preset == GlassThemePreset.DIABLO_CRIMSON }.isLight)
+
+        assertEquals(5, AppIconVariant.entries.size)
+        assertEquals(5, AppIconVariant.entries.map { it.aliasClassSuffix }.distinct().size)
+    }
+
+    @Test
+    fun pipController_autoEnterRulesAndAspectRatioClampingBehaveProperly() {
+        val sampleVideo = MediaItemModel(
+            id = 1L,
+            mediaKey = "v1",
+            contentUri = "content://v1",
+            type = MediaType.VIDEO,
+            title = "Trailer",
+            displayName = "trailer.mp4"
+        )
+        val sampleAudio = sampleVideo.copy(id = 2L, mediaKey = "a1", type = MediaType.AUDIO)
+
+        val playingVideoState = PlaybackUiState(
+            currentItem = sampleVideo,
+            isPlaying = true,
+            displayMode = PlayerDisplayMode.FULL_VIDEO,
+            preferAudioModeOnExpand = false
+        )
+        val pausedVideoState = playingVideoState.copy(isPlaying = false)
+        val audioState = playingVideoState.copy(currentItem = sampleAudio)
+        val defaultPrefs = PlayerPreferences()
+
+        assertTrue(defaultPrefs.pipEnabled)
+        assertTrue(defaultPrefs.autoEnterPip)
+        assertEquals(PlayerOrientationMode.PORTRAIT, defaultPrefs.preferredOrientation)
+        assertTrue(PipController.shouldAutoEnterPip(playingVideoState, defaultPrefs))
+        assertTrue(PipController.shouldEnterPipOnBack(playingVideoState, defaultPrefs))
+        assertFalse(PipController.shouldAutoEnterPip(pausedVideoState, defaultPrefs))
+        assertFalse(PipController.shouldAutoEnterPip(audioState, defaultPrefs))
+        assertFalse(PipController.shouldAutoEnterPip(playingVideoState, defaultPrefs.copy(pipEnabled = false)))
+        assertFalse(PipController.shouldAutoEnterPip(playingVideoState, defaultPrefs.copy(autoEnterPip = false)))
+
+        val (wideW, wideH) = PipController.resolveAspectRatio(4000, 1000, PipAspectRatioOption.AUTO)
+        assertTrue(wideW.toFloat() / wideH.toFloat() <= 2.391f)
+
+        val (tallW, tallH) = PipController.resolveAspectRatio(400, 2000, PipAspectRatioOption.AUTO)
+        assertTrue(tallW.toFloat() / tallH.toFloat() >= (100f / 239f) - 0.001f)
+
+        assertEquals(1 to 1, PipController.resolveAspectRatio(1920, 1080, PipAspectRatioOption.SQUARE))
+    }
+
+    @Test
+    fun equalizerAndNavBarAndAudioMiniPresets_enforceSafetyInvariants() {
+        assertEquals(10, EqualizerPreset.entries.size)
+        val eq = EqualizerConfig(
+            enabled = true,
+            preset = EqualizerPreset.ROCK,
+            bandLevelsMb = EqualizerPreset.ROCK.bandOffsetsMb
+        )
+        val fiveBands = eq.normalizedBands(5)
+        assertEquals(5, fiveBands.size)
+        assertEquals(500, fiveBands[0])
+        assertEquals(8, eq.normalizedBands(8).size)
+
+        val emptyNav = NavBarConfig(enabledTabs = emptyList())
+        assertEquals(listOf("library"), emptyNav.resolvedTabKeys())
+        val reorderedNav = NavBarConfig(enabledTabs = listOf("settings", "audio", "unknown"))
+        assertEquals(listOf("settings", "audio"), reorderedNav.resolvedTabKeys())
 
         val audioPrefs = AudioModePreferences()
-        assertTrue(audioPrefs.miniPlayerAutoHideControls)
         assertEquals(1300L, audioPrefs.miniPlayerAutoHideDelayMs)
-    }
-
-    @Test
-    fun miniPlayerGeometry_clampsAspectLockedSizes_snapsEdges_andRespectsSmallContainers() {
-        val config = MiniPlayerConfig(
-            minWidthDp = 156f,
-            maxWidthDp = 380f,
-            minHeightDp = 96f,
-            maxHeightDp = 310f,
-            aspectRatioLocked = true,
-            edgeMarginDp = 12f
-        )
-
-        val (lockedW, lockedH) = MiniPlayerGeometry.clampSize(
-            desiredWidthDp = 320f,
-            desiredHeightDp = 180f,
-            config = config,
-            maxAvailableWidthDp = 412f,
-            maxAvailableHeightDp = 820f,
-            videoAspectRatio = 16f / 9f
-        )
-        assertEquals(16f / 9f, lockedW / lockedH, 0.05f)
-
-        val (freeW, freeH) = MiniPlayerGeometry.clampSize(
-            desiredWidthDp = 240f,
-            desiredHeightDp = 210f,
-            config = config.copy(aspectRatioLocked = false),
-            maxAvailableWidthDp = 412f,
-            maxAvailableHeightDp = 820f,
-            videoAspectRatio = 16f / 9f
-        )
-        assertEquals(240f, freeW, 0.01f)
-        assertEquals(210f, freeH, 0.01f)
-
-        // Small preview container should clamp cleanly inside available bounds
-        val bounds = MiniPlayerGeometry.resolveInitialBounds(
-            config = config.copy(
-                sizePreset = MiniPlayerSizePreset.EXTRA_LARGE,
-                alignmentPreset = MiniPlayerAlignment.BOTTOM_RIGHT,
-                rememberLastPosition = false
-            ),
-            containerWidthDp = 300f,
-            containerHeightDp = 200f,
-            topSafeDp = 8f,
-            bottomSafeDp = 8f,
-            videoAspectRatio = 16f / 9f
-        )
-        assertTrue(bounds.widthDp <= 300f - 24f + 0.1f)
-        assertTrue(bounds.heightDp <= 184f)
-        assertTrue(bounds.offsetXDp >= 12f)
-        assertTrue(bounds.offsetYDp >= 20f)
-
-        val (snappedLeftX, _) = MiniPlayerGeometry.clampPosition(
-            xDp = 42f,
-            yDp = 120f,
-            widthDp = 220f,
-            heightDp = 128f,
-            config = config,
-            containerWidthDp = 412f,
-            containerHeightDp = 892f,
-            topSafeDp = 32f,
-            bottomSafeDp = 88f,
-            snapToEdge = true
-        )
-        assertEquals(12f, snappedLeftX, 0.01f)
-
-        val (snappedRightX, clampedY) = MiniPlayerGeometry.clampPosition(
-            xDp = 250f,
-            yDp = 999f,
-            widthDp = 220f,
-            heightDp = 128f,
-            config = config,
-            containerWidthDp = 412f,
-            containerHeightDp = 892f,
-            topSafeDp = 32f,
-            bottomSafeDp = 88f,
-            snapToEdge = true
-        )
-        assertEquals(412f - 220f - 12f, snappedRightX, 0.01f)
-        assertEquals(892f - 88f - 128f - 12f, clampedY, 0.01f)
+        AudioMiniPlayerPreset.entries.forEach { preset ->
+            val applied = audioPrefs.applyPreset(preset)
+            assertEquals(preset, applied.miniPlayerPreset)
+        }
     }
 
     @Test
@@ -257,7 +280,6 @@ class ExampleUnitTest {
         assertTrue(defaults.masterEnabled)
         assertTrue(GestureConflictDetector.detectConflicts(defaults).isEmpty())
 
-        // Create duplicate single-tap & double-tap center plus overly low horizontal threshold
         val conflicted = defaults
             .withUpdatedRule(
                 GestureId.VIDEO_DOUBLE_TAP_CENTER,
@@ -277,7 +299,6 @@ class ExampleUnitTest {
         }
         assertTrue(GestureConflictDetector.detectConflicts(fixed).isEmpty())
 
-        // Verify zone matching & density-scaled thresholds
         assertTrue(GestureZone.LEFT_SIDE.matches(x = 50f, width = 400f))
         assertFalse(GestureZone.LEFT_SIDE.matches(x = 250f, width = 400f))
         assertTrue(GestureZone.CENTER.matches(x = 200f, width = 400f))
@@ -319,7 +340,7 @@ class ExampleUnitTest {
                 displayName = "video_$i.mp4"
             )
         }
-        val current = items[1] // video:2
+        val current = items[1]
         val before = listOf(items[0])
         val after = listOf(items[2], items[3], items[4], items[5])
 
@@ -397,7 +418,6 @@ class ExampleUnitTest {
             isAccessible = { true }
         )
         assertNull(dismissedCandidate)
-        // Original playback progress on the model stays untouched
         assertEquals(45_000L, resumable.playbackPositionMs)
     }
 
@@ -422,15 +442,5 @@ class ExampleUnitTest {
         assertEquals(0.5f, item.progressFraction, 0.01f)
         assertEquals("0:00", formatDurationMs(0L))
         assertEquals("512 B", formatFileSize(512L))
-    }
-
-    @Test
-    fun themePresets_allSevenBuiltInPresetsHaveDistinctConfigurations() {
-        val builtIn = GlassThemePreset.entries.filter { it != GlassThemePreset.CUSTOM }
-        assertEquals(7, builtIn.size)
-        val configs = builtIn.map { GlassThemeConfig.fromPreset(it) }
-        assertEquals(7, configs.map { it.id }.distinct().size)
-        assertTrue(configs.first { it.preset == GlassThemePreset.CRYSTAL_LIGHT }.isLight)
-        assertFalse(configs.first { it.preset == GlassThemePreset.MIDNIGHT_GLASS }.isLight)
     }
 }

@@ -1,10 +1,8 @@
 package com.example.ui.settings
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -42,7 +40,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -51,17 +48,17 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ambient.AmbientLightingBackdrop
 import com.example.ambient.ambientCardGlow
 import com.example.domain.model.AmbientColorMode
+import com.example.domain.model.AmbientLightingConfig
+import com.example.domain.model.AmbientPalettePreset
 import com.example.domain.model.AmbientPosition
 import com.example.domain.model.GlassThemePreset
 import com.example.domain.model.IconAppearance
 import com.example.domain.model.MediaItemModel
 import com.example.domain.model.MediaType
-import com.example.domain.model.MiniPlayerAlignment
-import com.example.domain.model.MiniPlayerAnimationStyle
-import com.example.domain.model.MiniPlayerProgressStyle
-import com.example.domain.model.MiniPlayerSizePreset
+import com.example.domain.model.NavBarConfig
 import com.example.domain.model.NavBarStyle
 import com.example.domain.model.NavIndicatorStyle
+import com.example.domain.model.NavTabIconStyle
 import com.example.domain.model.PlaybackActionBarConfig
 import com.example.ui.LuminaViewModel
 import com.example.ui.components.FloatingGlassNavBar
@@ -69,7 +66,6 @@ import com.example.ui.components.GlassChip
 import com.example.ui.components.GlassPlaybackActionBar
 import com.example.ui.components.GlassSurface
 import com.example.ui.components.LuminaTab
-import com.example.ui.miniplayer.FloatingMiniPlayer
 import com.example.ui.playlists.TextPromptDialog
 import com.example.ui.theme.LocalGlassTokens
 
@@ -93,7 +89,6 @@ fun ThemeCustomizationScreen(
             .padding(bottom = bottomContentPadding + 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Live Theme Preview
         GlassSurface(modifier = Modifier.fillMaxWidth(), strong = true) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Live Theme Preview • ${t.name}", style = MaterialTheme.typography.titleMedium, color = tokens.textPrimary)
@@ -104,7 +99,6 @@ fun ThemeCustomizationScreen(
             }
         }
 
-        // 7 Predefined Presets
         Text("Predefined Glass Themes", style = MaterialTheme.typography.titleSmall, color = tokens.textPrimary)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             GlassThemePreset.entries.filter { it != GlassThemePreset.CUSTOM }.forEach { preset ->
@@ -269,7 +263,6 @@ fun AmbientCustomizationScreen(
             .padding(bottom = bottomContentPadding + 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Live Ambient Preview
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -318,6 +311,31 @@ fun AmbientCustomizationScreen(
             onCheckedChange = { viewModel.updateAmbient(a.copy(enabled = it)) }
         )
 
+        GlassSurface(modifier = Modifier.fillMaxWidth(), strong = true) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Curated Ambient Palettes", style = MaterialTheme.typography.titleSmall, color = tokens.textPrimary)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AmbientPalettePreset.entries.forEach { preset ->
+                        GlassChip(
+                            label = preset.displayName,
+                            selected = a.palettePreset == preset && a.staticPrimaryArgb == preset.primaryArgb,
+                            onClick = {
+                                viewModel.updateAmbient(
+                                    a.copy(
+                                        palettePreset = preset,
+                                        staticPrimaryArgb = preset.primaryArgb,
+                                        staticSecondaryArgb = preset.secondaryArgb,
+                                        colorMode = AmbientColorMode.STATIC_CUSTOM
+                                    )
+                                )
+                            },
+                            testTag = "ambient_preset_${preset.name.lowercase()}"
+                        )
+                    }
+                }
+            }
+        }
+
         GlassSurface(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Intensity: ${(a.intensity * 100).toInt()}%", color = tokens.textPrimary)
@@ -360,12 +378,12 @@ fun AmbientCustomizationScreen(
                 ColorSwatchPickerRow(
                     label = "Static Primary Color",
                     selectedArgb = a.staticPrimaryArgb,
-                    onSelect = { viewModel.updateAmbient(a.copy(staticPrimaryArgb = it)) }
+                    onSelect = { viewModel.updateAmbient(a.copy(staticPrimaryArgb = it, colorMode = AmbientColorMode.STATIC_CUSTOM)) }
                 )
                 ColorSwatchPickerRow(
                     label = "Static Secondary Color",
                     selectedArgb = a.staticSecondaryArgb,
-                    onSelect = { viewModel.updateAmbient(a.copy(staticSecondaryArgb = it)) }
+                    onSelect = { viewModel.updateAmbient(a.copy(staticSecondaryArgb = it, colorMode = AmbientColorMode.STATIC_CUSTOM)) }
                 )
             }
         }
@@ -394,372 +412,17 @@ fun AmbientCustomizationScreen(
             checked = a.fullscreenLighting,
             onCheckedChange = { viewModel.updateAmbient(a.copy(fullscreenLighting = it)) }
         )
-    }
-}
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-fun MiniPlayerCustomizationScreen(
-    viewModel: LuminaViewModel,
-    bottomContentPadding: Dp
-) {
-    val tokens = LocalGlassTokens.current
-    val context = LocalContext.current
-    val settings by viewModel.settings.collectAsStateWithLifecycle()
-    val hasOverlayPerm by viewModel.hasOverlayPermission.collectAsStateWithLifecycle()
-    val m = settings.miniPlayer
-
-    val sampleItem = remember {
-        MediaItemModel(
-            id = 0L,
-            mediaKey = "preview_mini",
-            contentUri = "",
-            type = MediaType.VIDEO,
-            title = "Lumina Ambient Preview",
-            displayName = "preview.mp4",
-            artist = "Drag or resize corners",
-            durationMs = 180_000L
-        )
-    }
-
-    var previewPlaying by remember { mutableStateOf(true) }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp)
-            .padding(bottom = bottomContentPadding + 24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Text(
-            text = "Interactive Live Mini-Player Preview (Drag, Resize Corners, Wait 1.3s to Auto-Hide)",
-            style = MaterialTheme.typography.titleSmall,
-            color = tokens.textPrimary
-        )
-
-        BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(252.dp)
-                .clip(RoundedCornerShape(22.dp))
-                .background(Color(0xFF070B16))
-                .border(1.dp, tokens.primaryAccent.copy(alpha = 0.35f), RoundedCornerShape(22.dp))
+        OutlinedButton(
+            onClick = {
+                viewModel.updateAmbient(AmbientLightingConfig())
+                viewModel.showMessage("Ambient lighting reset to Diablo Crimson & Violet defaults.")
+            },
+            modifier = Modifier.fillMaxWidth()
         ) {
-            val boxW = maxWidth.value
-            val boxH = maxHeight.value
-            FloatingMiniPlayer(
-                item = sampleItem,
-                player = null,
-                isPlaying = previewPlaying,
-                positionMs = 74_000L,
-                durationMs = 180_000L,
-                config = m,
-                ambientConfig = settings.ambient,
-                ambientEngine = viewModel.ambientEngine,
-                gesturesConfig = settings.gestures,
-                availableWidthDp = boxW,
-                availableHeightDp = boxH,
-                topSafeDp = 4f,
-                bottomSafeDp = 4f,
-                onExpand = {},
-                onTogglePlayPause = { previewPlaying = !previewPlaying },
-                onClose = {},
-                onPrevious = {},
-                onNext = {},
-                onFloatOverApps = {},
-                onBoundsCommit = { wDp, hDp, xDp, yDp, commitCustom ->
-                    viewModel.updateMiniPlayerBounds(
-                        widthDp = wDp,
-                        heightDp = hDp,
-                        posXDp = xDp,
-                        posYDp = yDp,
-                        commitPresetCustom = commitCustom
-                    )
-                }
-            )
-        }
-
-        // Auto-Hide Controls (Default strictly 1300 ms)
-        GlassSurface(modifier = Modifier.fillMaxWidth(), strong = true) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Auto-Hide Controls (Default 1.3s)", style = MaterialTheme.typography.titleSmall, color = tokens.textPrimary)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Auto-Hide Mini Controls", color = tokens.textPrimary)
-                        Text("Smoothly fade out buttons & resize handle visuals when idle", style = MaterialTheme.typography.bodySmall, color = tokens.textSecondary)
-                    }
-                    Switch(
-                        checked = m.autoHideControlsEnabled,
-                        onCheckedChange = { viewModel.updateMiniPlayer(m.copy(autoHideControlsEnabled = it)) }
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        "Delay: ${m.resolvedAutoHideDelayMs()} ms (${"%.1f".format(m.resolvedAutoHideDelayMs() / 1000f)}s)",
-                        color = tokens.textPrimary
-                    )
-                    GlassChip(
-                        label = "Reset 1.3s",
-                        selected = m.autoHideDelayMs == 1300L,
-                        onClick = { viewModel.updateMiniPlayer(m.copy(autoHideDelayMs = 1300L)) },
-                        testTag = "reset_mini_autohide_1300"
-                    )
-                }
-                Slider(
-                    value = m.resolvedAutoHideDelayMs().toFloat(),
-                    onValueChange = {
-                        val snapped = ((it / 100f).toInt() * 100L).coerceIn(500L, 5000L)
-                        viewModel.updateMiniPlayer(m.copy(autoHideDelayMs = snapped))
-                    },
-                    valueRange = 500f..5000f
-                )
-
-                Text("Fade Duration: ${m.controlsAnimationDurationMs} ms", color = tokens.textPrimary)
-                Slider(
-                    value = m.controlsAnimationDurationMs.toFloat(),
-                    onValueChange = { viewModel.updateMiniPlayer(m.copy(controlsAnimationDurationMs = it.toInt().coerceIn(80, 600))) },
-                    valueRange = 80f..600f
-                )
-            }
-        }
-
-        SettingsToggleCard("Controls Fade-In Animation", "Animate controls smoothly when revealed by tap", m.controlsFadeInEnabled) {
-            viewModel.updateMiniPlayer(m.copy(controlsFadeInEnabled = it))
-        }
-        SettingsToggleCard("Controls Fade-Out Animation", "Animate controls smoothly when auto-hiding", m.controlsFadeOutEnabled) {
-            viewModel.updateMiniPlayer(m.copy(controlsFadeOutEnabled = it))
-        }
-
-        // Size Presets & Free Dimensions
-        GlassSurface(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Floating Video Size & Resize Bounds", style = MaterialTheme.typography.titleSmall, color = tokens.textPrimary)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MiniPlayerSizePreset.entries.forEach { preset ->
-                        GlassChip(
-                            label = preset.displayName,
-                            selected = m.sizePreset == preset,
-                            onClick = {
-                                viewModel.updateMiniPlayer(
-                                    m.copy(
-                                        sizePreset = preset,
-                                        customWidthDp = if (preset == MiniPlayerSizePreset.CUSTOM) m.customWidthDp else preset.widthDp,
-                                        customHeightDp = if (preset == MiniPlayerSizePreset.CUSTOM) m.customHeightDp else preset.heightDp
-                                    )
-                                )
-                            }
-                        )
-                    }
-                }
-
-                Text("Custom Width: ${m.customWidthDp.toInt()} dp", color = tokens.textPrimary)
-                Slider(
-                    value = m.customWidthDp.coerceIn(m.minWidthDp, m.maxWidthDp),
-                    onValueChange = { viewModel.updateMiniPlayer(m.copy(sizePreset = MiniPlayerSizePreset.CUSTOM, customWidthDp = it)) },
-                    valueRange = m.minWidthDp.coerceAtLeast(120f)..m.maxWidthDp.coerceAtLeast(220f)
-                )
-
-                Text("Custom Height: ${m.customHeightDp.toInt()} dp", color = tokens.textPrimary)
-                Slider(
-                    value = m.customHeightDp.coerceIn(m.minHeightDp, m.maxHeightDp),
-                    onValueChange = { viewModel.updateMiniPlayer(m.copy(sizePreset = MiniPlayerSizePreset.CUSTOM, customHeightDp = it)) },
-                    valueRange = m.minHeightDp.coerceAtLeast(80f)..m.maxHeightDp.coerceAtLeast(180f)
-                )
-
-                Text("Minimum / Maximum Width: ${m.minWidthDp.toInt()}..${m.maxWidthDp.toInt()} dp", color = tokens.textPrimary)
-                Slider(
-                    value = m.maxWidthDp,
-                    onValueChange = { viewModel.updateMiniPlayer(m.copy(maxWidthDp = it.coerceAtLeast(m.minWidthDp + 40f))) },
-                    valueRange = 220f..420f
-                )
-
-                Text("Resize Handle Touch Size: ${m.resizeHandleSizeDp.toInt()} dp", color = tokens.textPrimary)
-                Slider(
-                    value = m.resizeHandleSizeDp,
-                    onValueChange = { viewModel.updateMiniPlayer(m.copy(resizeHandleSizeDp = it)) },
-                    valueRange = 18f..40f
-                )
-            }
-        }
-
-        SettingsToggleCard("Lock Video Aspect Ratio", "Preserve 16:9 proportions while drag-resizing corners", m.aspectRatioLocked) {
-            viewModel.updateMiniPlayer(m.copy(aspectRatioLocked = it))
-        }
-
-        // Position & Edge Snapping
-        GlassSurface(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Floating Position & Edge Snapping", style = MaterialTheme.typography.titleSmall, color = tokens.textPrimary)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MiniPlayerAlignment.entries.forEach { align ->
-                        GlassChip(
-                            label = align.displayName,
-                            selected = m.alignmentPreset == align,
-                            onClick = { viewModel.updateMiniPlayer(m.copy(alignmentPreset = align, savedPosXDp = -1f, savedPosYDp = -1f)) }
-                        )
-                    }
-                }
-                Text("Safe Edge Margin: ${m.edgeMarginDp.toInt()} dp", color = tokens.textPrimary)
-                Slider(
-                    value = m.edgeMarginDp,
-                    onValueChange = { viewModel.updateMiniPlayer(m.copy(edgeMarginDp = it)) },
-                    valueRange = 4f..32f
-                )
-                OutlinedButton(
-                    onClick = {
-                        viewModel.updateMiniPlayer(
-                            m.copy(
-                                savedPosXDp = -1f,
-                                savedPosYDp = -1f,
-                                alignmentPreset = MiniPlayerAlignment.BOTTOM_RIGHT
-                            )
-                        )
-                        viewModel.showMessage("Floating position reset to Bottom Right.")
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Rounded.RestartAlt, contentDescription = null)
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Reset Saved Position")
-                }
-            }
-        }
-
-        SettingsToggleCard("Allow Free Drag Positioning", "Move the video mini-player anywhere inside safe bounds", m.freePositionEnabled) {
-            viewModel.updateMiniPlayer(m.copy(freePositionEnabled = it))
-        }
-        SettingsToggleCard("Snap to Horizontal Edge", "Automatically snap to left/right edge after drag release", m.edgeSnapEnabled) {
-            viewModel.updateMiniPlayer(m.copy(edgeSnapEnabled = it))
-        }
-        SettingsToggleCard("Remember Last Position", "Restore your dragged coordinates on next minimize", m.rememberLastPosition) {
-            viewModel.updateMiniPlayer(m.copy(rememberLastPosition = it))
-        }
-
-        // Cross-App Floating Overlay Controls
-        GlassSurface(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Floating Over Other Apps", style = MaterialTheme.typography.titleSmall, color = tokens.textPrimary)
-                Text(
-                    text = if (hasOverlayPerm) {
-                        "Overlay permission is granted. Lumina can float a resizable mini video window above other apps."
-                    } else {
-                        "Requires Android \"Display over other apps\" permission. Native PiP remains available even if denied."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = tokens.textSecondary
-                )
-                SettingsToggleCard(
-                    title = "Float Above Other Apps",
-                    subtitle = "Automatically launch floating overlay when switching apps",
-                    checked = m.crossAppOverlayEnabled && hasOverlayPerm,
-                    onCheckedChange = { viewModel.setCrossAppOverlayEnabled(it) }
-                )
-                if (!hasOverlayPerm) {
-                    OutlinedButton(
-                        onClick = {
-                            runCatching {
-                                context.startActivity(viewModel.overlayManager.buildOverlayPermissionIntent())
-                            }
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("grant_overlay_permission_button")
-                    ) {
-                        Text("Grant Overlay Permission")
-                    }
-                }
-            }
-        }
-
-        // Visual Styling
-        GlassSurface(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Corner Radius: ${m.cornerRadiusDp.toInt()} dp", color = tokens.textPrimary)
-                Slider(value = m.cornerRadiusDp, onValueChange = { viewModel.updateMiniPlayer(m.copy(cornerRadiusDp = it)) }, valueRange = 8f..32f)
-
-                Text("Background Transparency: ${(m.backgroundTransparency * 100).toInt()}%", color = tokens.textPrimary)
-                Slider(value = m.backgroundTransparency, onValueChange = { viewModel.updateMiniPlayer(m.copy(backgroundTransparency = it)) }, valueRange = 0.08f..0.65f)
-
-                Text("Glass Blur: ${m.blurAmountDp.toInt()} dp", color = tokens.textPrimary)
-                Slider(value = m.blurAmountDp, onValueChange = { viewModel.updateMiniPlayer(m.copy(blurAmountDp = it)) }, valueRange = 0f..36f)
-
-                Text("Border Thickness: ${String.format("%.1f", m.borderThicknessDp)} dp", color = tokens.textPrimary)
-                Slider(value = m.borderThicknessDp, onValueChange = { viewModel.updateMiniPlayer(m.copy(borderThicknessDp = it)) }, valueRange = 0.5f..3.0f)
-
-                Text("Shadow Intensity: ${(m.shadowIntensity * 100).toInt()}%", color = tokens.textPrimary)
-                Slider(value = m.shadowIntensity, onValueChange = { viewModel.updateMiniPlayer(m.copy(shadowIntensity = it)) }, valueRange = 0.1f..1.0f)
-
-                Text("Ambient Glow Intensity: ${(m.ambientGlowIntensity * 100).toInt()}%", color = tokens.textPrimary)
-                Slider(value = m.ambientGlowIntensity, onValueChange = { viewModel.updateMiniPlayer(m.copy(ambientGlowIntensity = it)) }, valueRange = 0.1f..1.35f)
-
-                Text("Progress Bar Style", color = tokens.textPrimary)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MiniPlayerProgressStyle.entries.forEach { ps ->
-                        GlassChip(label = ps.displayName, selected = m.progressStyle == ps, onClick = { viewModel.updateMiniPlayer(m.copy(progressStyle = ps)) })
-                    }
-                }
-
-                Text("Animation Style", color = tokens.textPrimary)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MiniPlayerAnimationStyle.entries.forEach { anim ->
-                        GlassChip(label = anim.displayName, selected = m.animationStyle == anim, onClick = { viewModel.updateMiniPlayer(m.copy(animationStyle = anim)) })
-                    }
-                }
-
-                ColorSwatchPickerRow(
-                    label = "Custom Border Color (when Ambient Border is off)",
-                    selectedArgb = m.borderColorArgb,
-                    onSelect = { viewModel.updateMiniPlayer(m.copy(borderColorArgb = it, useAmbientBorder = false)) }
-                )
-
-                if (!m.useDynamicAmbientGlow) {
-                    ColorSwatchPickerRow(
-                        label = "Custom Ambient Glow Primary",
-                        selectedArgb = m.ambientGlowPrimaryArgb,
-                        onSelect = { viewModel.updateMiniPlayer(m.copy(ambientGlowPrimaryArgb = it)) }
-                    )
-                    ColorSwatchPickerRow(
-                        label = "Custom Ambient Glow Secondary",
-                        selectedArgb = m.ambientGlowSecondaryArgb,
-                        onSelect = { viewModel.updateMiniPlayer(m.copy(ambientGlowSecondaryArgb = it)) }
-                    )
-                }
-            }
-        }
-
-        SettingsToggleCard("Dynamic Ambient Glow Colors", "Extract glow palette from active playing video", m.useDynamicAmbientGlow) {
-            viewModel.updateMiniPlayer(m.copy(useDynamicAmbientGlow = it))
-        }
-        SettingsToggleCard("Mini-Player Ambient Glow", "Enable ambient lighting halo around the mini window", m.ambientLighting) {
-            viewModel.updateMiniPlayer(m.copy(ambientLighting = it))
-        }
-        SettingsToggleCard("Sync Border With Ambient Color", "Use dominant video color on border edge", m.useAmbientBorder) {
-            viewModel.updateMiniPlayer(m.copy(useAmbientBorder = it))
-        }
-        SettingsToggleCard("Show Progress Indicator", "Keep minimal progress bar visible even when controls hide", m.showProgressIndicator) {
-            viewModel.updateMiniPlayer(m.copy(showProgressIndicator = it))
-        }
-        SettingsToggleCard("Show Play/Pause Button", "Toggle quick play/pause control", m.showPlayPause) {
-            viewModel.updateMiniPlayer(m.copy(showPlayPause = it))
-        }
-        SettingsToggleCard("Show Next / Previous Buttons", "Quick skip controls inside mini-player", m.showNextPrev) {
-            viewModel.updateMiniPlayer(m.copy(showNextPrev = it))
-        }
-        SettingsToggleCard("Show Expand Button", "Toggle expand icon", m.showExpand) {
-            viewModel.updateMiniPlayer(m.copy(showExpand = it))
-        }
-        SettingsToggleCard("Show Close Button", "Toggle dismiss/stop button", m.showClose) {
-            viewModel.updateMiniPlayer(m.copy(showClose = it))
+            Icon(Icons.Rounded.RestartAlt, contentDescription = null)
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("Reset Ambient Lighting")
         }
     }
 }
@@ -928,6 +591,11 @@ fun NavBarCustomizationScreen(
     val tokens = LocalGlassTokens.current
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val n = settings.navBar
+    val allOrdered = n.allOrderedTabKeys()
+    val enabledKeys = n.resolvedTabKeys()
+    var iconConfigTabKey by remember { mutableStateOf(enabledKeys.first()) }
+
+    val previewSelectedTab = LuminaTab.fromRouteKey(enabledKeys.first()) ?: LuminaTab.LIBRARY
 
     Column(
         modifier = Modifier
@@ -939,15 +607,127 @@ fun NavBarCustomizationScreen(
     ) {
         Text("Live Navigation Bar Preview", style = MaterialTheme.typography.titleSmall, color = tokens.textPrimary)
         FloatingGlassNavBar(
-            selectedTab = LuminaTab.LIBRARY,
+            selectedTab = previewSelectedTab,
             onSelectTab = {},
             navConfig = n,
             ambientPrimary = tokens.primaryAccent,
             ambientSecondary = tokens.secondaryAccent
         )
 
+        GlassSurface(modifier = Modifier.fillMaxWidth(), strong = true) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Tab Order & Visibility (At least 1 tab required)", style = MaterialTheme.typography.titleSmall, color = tokens.textPrimary)
+                allOrdered.forEachIndexed { idx, routeKey ->
+                    val tab = LuminaTab.fromRouteKey(routeKey) ?: return@forEachIndexed
+                    val isVisible = routeKey in enabledKeys
+                    val canDisable = !isVisible || enabledKeys.size > 1
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = tab.selectedIcon,
+                            contentDescription = null,
+                            tint = if (isVisible) tokens.primaryAccent else tokens.textSecondary
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = tab.label,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = tokens.textPrimary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = {
+                                if (idx > 0) {
+                                    val reordered = allOrdered.toMutableList()
+                                    val moved = reordered.removeAt(idx)
+                                    reordered.add(idx - 1, moved)
+                                    val nextEnabled = reordered.filter { it in enabledKeys }
+                                    viewModel.updateNavBar(n.copy(enabledTabs = nextEnabled))
+                                }
+                            },
+                            enabled = idx > 0
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ArrowUpward,
+                                contentDescription = "Move ${tab.label} up",
+                                tint = if (idx > 0) tokens.textPrimary else tokens.textSecondary.copy(alpha = 0.35f)
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                if (idx < allOrdered.lastIndex) {
+                                    val reordered = allOrdered.toMutableList()
+                                    val moved = reordered.removeAt(idx)
+                                    reordered.add(idx + 1, moved)
+                                    val nextEnabled = reordered.filter { it in enabledKeys }
+                                    viewModel.updateNavBar(n.copy(enabledTabs = nextEnabled))
+                                }
+                            },
+                            enabled = idx < allOrdered.lastIndex
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ArrowDownward,
+                                contentDescription = "Move ${tab.label} down",
+                                tint = if (idx < allOrdered.lastIndex) tokens.textPrimary else tokens.textSecondary.copy(alpha = 0.35f)
+                            )
+                        }
+                        Switch(
+                            checked = isVisible,
+                            enabled = canDisable,
+                            onCheckedChange = { checked ->
+                                val updated = if (checked) {
+                                    allOrdered.filter { it in enabledKeys || it == routeKey }
+                                } else {
+                                    enabledKeys.filterNot { it == routeKey }.ifEmpty { enabledKeys }
+                                }
+                                viewModel.updateNavBar(n.copy(enabledTabs = updated))
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
         GlassSurface(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Per-Tab Icon Style", style = MaterialTheme.typography.titleSmall, color = tokens.textPrimary)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LuminaTab.entries.forEach { tab ->
+                        GlassChip(
+                            label = tab.label,
+                            selected = iconConfigTabKey == tab.routeKey,
+                            onClick = { iconConfigTabKey = tab.routeKey }
+                        )
+                    }
+                }
+                val currentStyle = n.iconStyleFor(iconConfigTabKey)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    NavTabIconStyle.entries.forEach { style ->
+                        GlassChip(
+                            label = style.displayName,
+                            selected = currentStyle == style,
+                            onClick = {
+                                val nextMap = n.tabIconStyles.toMutableMap().apply {
+                                    this[iconConfigTabKey] = style.name
+                                }
+                                viewModel.updateNavBar(n.copy(tabIconStyles = nextMap))
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        GlassSurface(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Bar Height: ${n.barHeightDp.toInt()} dp", color = tokens.textPrimary)
+                Slider(value = n.barHeightDp, onValueChange = { viewModel.updateNavBar(n.copy(barHeightDp = it)) }, valueRange = 52f..84f)
+
+                Text("Tab Item Spacing: ${n.itemSpacingDp.toInt()} dp", color = tokens.textPrimary)
+                Slider(value = n.itemSpacingDp, onValueChange = { viewModel.updateNavBar(n.copy(itemSpacingDp = it)) }, valueRange = 0f..16f)
+
                 Text("Glass Transparency: ${(n.glassTransparency * 100).toInt()}%", color = tokens.textPrimary)
                 Slider(value = n.glassTransparency, onValueChange = { viewModel.updateNavBar(n.copy(glassTransparency = it)) }, valueRange = 0.08f..0.60f)
 
@@ -983,10 +763,31 @@ fun NavBarCustomizationScreen(
         }
 
         SettingsToggleCard(
+            title = "Show Tab Labels",
+            subtitle = "Display text labels below navigation icons",
+            checked = n.showLabels,
+            onCheckedChange = { viewModel.updateNavBar(n.copy(showLabels = it)) }
+        )
+
+        SettingsToggleCard(
             title = "Ambient Color Influence",
             subtitle = "Tint navigation bar border and glow from active media",
             checked = n.ambientInfluence,
             onCheckedChange = { viewModel.updateNavBar(n.copy(ambientInfluence = it)) }
         )
+
+        OutlinedButton(
+            onClick = {
+                viewModel.updateNavBar(NavBarConfig())
+                viewModel.showMessage("Navigation bar reset to defaults.")
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("reset_navbar_button")
+        ) {
+            Icon(Icons.Rounded.RestartAlt, contentDescription = null)
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("Reset Navigation Bar Defaults")
+        }
     }
 }

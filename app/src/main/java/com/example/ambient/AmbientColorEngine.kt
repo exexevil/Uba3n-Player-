@@ -27,17 +27,21 @@ data class AmbientPalette(
 ) {
     companion object {
         val Default = AmbientPalette(
-            primary = Color(0xFF38BDF8),
-            secondary = Color(0xFFA855F7),
-            darkAccent = Color(0xFF0E172A)
+            primary = Color(0xFFDC2626),
+            secondary = Color(0xFF8B5CF6),
+            darkAccent = Color(0xFF0A0610)
         )
     }
 }
 
 class AmbientColorEngine(private val context: Context) {
 
-    private val cache = LruCache<String, AmbientPalette>(200)
+    private val cache = LruCache<String, AmbientPalette>(160)
     private val decodeSemaphore = Semaphore(3)
+
+    fun clearCache() {
+        cache.evictAll()
+    }
 
     fun getCachedPalette(mediaKey: String): AmbientPalette? = cache.get(mediaKey)
 

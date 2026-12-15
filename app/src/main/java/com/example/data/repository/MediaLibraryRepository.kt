@@ -6,6 +6,7 @@ import com.example.data.database.LuminaDao
 import com.example.data.database.MediaStateEntity
 import com.example.data.database.PlaylistEntity
 import com.example.data.database.PlaylistItemEntity
+import com.example.data.mediastore.MediaDeleteResult
 import com.example.data.mediastore.MediaPermissionsState
 import com.example.data.mediastore.MediaStoreRepository
 import com.example.domain.model.GlassThemeConfig
@@ -162,6 +163,23 @@ class MediaLibraryRepository(
 
     suspend fun unhideAll() {
         dao.unhideAllMedia()
+    }
+
+    suspend fun deleteMedia(item: MediaItemModel): MediaDeleteResult {
+        val result = mediaStoreRepository.deleteMediaItem(item)
+        if (result is MediaDeleteResult.Deleted) {
+            onMediaDeletedConfirmed(item)
+        } else if (result is MediaDeleteResult.FallbackHideOnly) {
+            setHidden(item.mediaKey, true)
+        }
+        return result
+    }
+
+    suspend fun onMediaDeletedConfirmed(item: MediaItemModel) {
+        _rawVideos.value = _rawVideos.value.filterNot { it.mediaKey == item.mediaKey }
+        _rawAudio.value = _rawAudio.value.filterNot { it.mediaKey == item.mediaKey }
+        _pickedExternalItems.value = _pickedExternalItems.value.filterNot { it.mediaKey == item.mediaKey }
+        setHidden(item.mediaKey, true)
     }
 
     // --- Playlists ---

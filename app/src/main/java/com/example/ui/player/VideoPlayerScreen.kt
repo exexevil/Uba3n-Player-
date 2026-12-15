@@ -1,14 +1,13 @@
 package com.example.ui.player
 
 import android.app.Activity
-import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.graphics.Rect
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
-import android.util.Rational
 import android.view.ViewGroup
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
@@ -99,6 +98,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -143,6 +144,7 @@ import com.example.gestures.DetectedGestureKind
 import com.example.gestures.detectMultiAxisAndPinchGestures
 import com.example.gestures.effectiveSwipeDistancePx
 import com.example.gestures.matches
+import com.example.playback.PipController
 import com.example.subtitles.SubtitleCueParser
 import com.example.ui.LuminaViewModel
 import com.example.ui.components.GlassChip
@@ -159,6 +161,9 @@ import kotlinx.coroutines.launch
 @Composable
 fun VideoPlayerScreen(
     viewModel: LuminaViewModel,
+    isInPipMode: Boolean,
+    onEnterPip: () -> Unit,
+    onVideoBoundsChanged: (Rect) -> Unit,
     onOpenQueue: () -> Unit,
     onOpenSubtitles: () -> Unit,
     modifier: Modifier = Modifier,
@@ -192,8 +197,9 @@ fun VideoPlayerScreen(
     val isLandscape = playbackState.orientationMode == PlayerOrientationMode.LANDSCAPE
     val isFullViewport = playbackState.isFullscreen || isLandscape
 
-    // Back button exits Landscape -> Portrait, Fullscreen -> Standard Portrait, or minimizes to mini-player
-    BackHandler {
+    // Back button exits Landscape -> Portrait, Fullscreen -> Standard Portrait,
+    // enters PiP ONLY if actively playing & PiP+AutoPiP enabled, otherwise exits cleanly to Library.
+    BackHandler(enabled = !isInPipMode) {
         when {
             playbackState.orientationMode == PlayerOrientationMode.LANDSCAPE -> {
                 viewModel.playback.setOrientationMode(PlayerOrientationMode.PORTRAIT)
@@ -201,16 +207,20 @@ fun VideoPlayerScreen(
             playbackState.isFullscreen -> {
                 viewModel.playback.setFullscreen(false)
             }
+            PipController.shouldEnterPipOnBack(playbackState, settings.playerPrefs) &&
+                PipController.supportsPip(context) -> {
+                onEnterPip()
+            }
             else -> {
-                viewModel.playback.minimizeToMiniPlayer()
+                viewModel.playback.exitVideoPlayer()
             }
         }
     }
 
     // Explicit Portrait/Landscape controller (Portrait always default; Landscape ONLY on user toggle)
-    DisposableEffect(playbackState.isFullscreen, playbackState.orientationMode) {
+    DisposableEffect(playbackState.isFullscreen, playbackState.orientationMode, isInPipMode) {
         val window = activity?.window
-        if (window != null) {
+        if (window != null && !isInPipMode) {
             val controller = WindowCompat.getInsetsController(window, window.decorView)
             activity.requestedOrientation = when (playbackState.orientationMode) {
                 PlayerOrientationMode.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
@@ -225,10 +235,12 @@ fun VideoPlayerScreen(
         }
         onDispose {
             val w = activity?.window
-            if (w != null) {
+            if (w != null && !isInPipMode) {
                 WindowCompat.getInsetsController(w, w.decorView).show(WindowInsetsCompat.Type.systemBars())
             }
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            if (!isInPipMode) {
+                activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
         }
     }
 
@@ -400,7 +412,13 @@ fun VideoPlayerScreen(
             GestureAction.ENTER_FULLSCREEN -> viewModel.playback.setFullscreen(true)
             GestureAction.EXIT_FULLSCREEN -> viewModel.playback.setFullscreen(false)
             GestureAction.TOGGLE_FULLSCREEN -> viewModel.playback.setFullscreen(!playbackState.isFullscreen)
-            GestureAction.MINIMIZE_TO_MINI_PLAYER -> viewModel.playback.minimizeToMiniPlayer()
+            GestureAction.MINIMIZE_TO_MINI_PLAYER -> {
+                if (settings.playerPrefs.pipEnabled && PipController.supportsPip(context)) {
+                    onEnterPip()
+                } else {
+                    viewModel.playback.exitVideoPlayer()
+                }
+            }
             GestureAction.TOGGLE_ORIENTATION -> {
                 viewModel.playback.toggleOrientationMode()
                 if (settings.playerPrefs.rememberOrientationPreference) {
@@ -430,6 +448,25 @@ fun VideoPlayerScreen(
             }
             else -> Unit
         }
+    }
+
+    if (isInPipMode) {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .background(Color.Black)
+                .testTag("video_pip_surface")
+        ) {
+            persistentPlayerSurface(player, AspectRatioFrameLayout.RESIZE_MODE_FIT, keepScreenOn, 1f)
+            activeCueText?.let { cue ->
+                SubtitleOverlayText(
+                    text = cue,
+                    style = settings.subtitleStyle,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+        return
     }
 
     AmbientLightingBackdrop(
@@ -483,6 +520,10 @@ fun VideoPlayerScreen(
                         .align(Alignment.Center)
                         .padding(horizontal = if (ambientVideoEnabled && !isLandscape && targetAspect > 0.75f) 8.dp else 0.dp)
                         .then(frameModifier)
+                        .onGloballyPositioned { coords ->
+                            val b = coords.boundsInWindow()
+                            onVideoBoundsChanged(Rect(b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt()))
+                        }
                         .clip(RoundedCornerShape(fullscreenCorner))
                         .then(
                             if (ambientVideoEnabled && targetAspect != containerAspect) {
@@ -540,7 +581,11 @@ fun VideoPlayerScreen(
                                     executeVideoGestureAction(swipeDownRule.action, swipeDownRule, 1f)
                                 }
                             } else {
-                                viewModel.playback.minimizeToMiniPlayer()
+                                if (isLandscape) {
+                                    viewModel.playback.setOrientationMode(PlayerOrientationMode.PORTRAIT)
+                                } else {
+                                    viewModel.playback.setFullscreen(false)
+                                }
                             }
                         } else if (totalDeltaY < -swipeUpRule.effectiveSwipeDistancePx(density.density) || velocityY < -680f) {
                             if (swipeUpRule.enabled && settings.gestures.masterEnabled) {
@@ -576,6 +621,7 @@ fun VideoPlayerScreen(
                     isFullscreen = isFullViewport,
                     orientationMode = playbackState.orientationMode,
                     isPlaying = playbackState.isPlaying,
+                    pipSupported = settings.playerPrefs.pipEnabled && PipController.supportsPip(context),
                     title = item.title,
                     positionMs = if (draggingProgress) (sliderVal * duration).toLong() else playbackState.currentPositionMs,
                     durationMs = duration,
@@ -584,9 +630,8 @@ fun VideoPlayerScreen(
                     aspectRatio = playbackState.aspectRatio,
                     glowPrimary = glowPrimary,
                     onToggleLock = { viewModel.playback.toggleControlsLocked() },
-                    onMinimize = { viewModel.playback.minimizeToMiniPlayer() },
-                    onEnterPip = { enterPipMode(activity, videoWidth, videoHeight) },
-                    onFloatOverApps = { viewModel.requestCrossAppFloatingOverlay() },
+                    onExitPlayer = { viewModel.playback.exitVideoPlayer() },
+                    onEnterPip = onEnterPip,
                     onSwitchAudioMode = { viewModel.playback.switchToAudioMode() },
                     onOpenQueue = onOpenQueue,
                     onPrevious = { viewModel.playback.previousTrack() },
@@ -641,6 +686,10 @@ fun VideoPlayerScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .aspectRatio(standardContainerAspect)
+                        .onGloballyPositioned { coords ->
+                            val b = coords.boundsInWindow()
+                            onVideoBoundsChanged(Rect(b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt()))
+                        }
                         .clip(RoundedCornerShape(0.dp))
                         .background(Color.Black)
                         .graphicsLayer {
@@ -728,6 +777,7 @@ fun VideoPlayerScreen(
                         isFullscreen = false,
                         orientationMode = playbackState.orientationMode,
                         isPlaying = playbackState.isPlaying,
+                        pipSupported = settings.playerPrefs.pipEnabled && PipController.supportsPip(context),
                         title = item.title,
                         positionMs = if (draggingProgress) (sliderVal * duration).toLong() else playbackState.currentPositionMs,
                         durationMs = duration,
@@ -736,9 +786,8 @@ fun VideoPlayerScreen(
                         aspectRatio = playbackState.aspectRatio,
                         glowPrimary = glowPrimary,
                         onToggleLock = { viewModel.playback.toggleControlsLocked() },
-                        onMinimize = { viewModel.playback.minimizeToMiniPlayer() },
-                        onEnterPip = { enterPipMode(activity, videoWidth, videoHeight) },
-                        onFloatOverApps = { viewModel.requestCrossAppFloatingOverlay() },
+                        onExitPlayer = { viewModel.playback.exitVideoPlayer() },
+                        onEnterPip = onEnterPip,
                         onSwitchAudioMode = { viewModel.playback.switchToAudioMode() },
                         onOpenQueue = onOpenQueue,
                         onPrevious = { viewModel.playback.previousTrack() },
@@ -833,7 +882,7 @@ fun VideoPlayerScreen(
                                     )
                                     PlaybackActionId.HIDE -> {
                                         viewModel.hideMedia(item)
-                                        viewModel.playback.minimizeToMiniPlayer()
+                                        viewModel.playback.exitVideoPlayer()
                                     }
                                     PlaybackActionId.AUDIO_MODE -> viewModel.playback.switchToAudioMode()
                                     PlaybackActionId.INFO -> viewModel.openInfoDialog(item)
@@ -841,7 +890,7 @@ fun VideoPlayerScreen(
                             }
                         )
 
-                        // Quick Controls Strip (Subtitles, Audio, Repeat, Aspect, Orientation, Float Over Apps, Speed)
+                        // Quick Controls Strip (Subtitles, Audio, Repeat, Aspect, Orientation, PiP, Speed)
                         GlassSurface(modifier = Modifier.fillMaxWidth()) {
                             Row(
                                 modifier = Modifier
@@ -882,13 +931,14 @@ fun VideoPlayerScreen(
                                     onClick = { viewModel.playback.toggleOrientationMode() },
                                     testTag = "player_quick_orientation_button"
                                 )
-                                GlassIconButton(
-                                    icon = Icons.Rounded.PictureInPictureAlt,
-                                    contentDescription = "Float over other apps",
-                                    active = settings.miniPlayer.crossAppOverlayEnabled,
-                                    onClick = { viewModel.requestCrossAppFloatingOverlay() },
-                                    testTag = "player_float_overlay_button"
-                                )
+                                if (settings.playerPrefs.pipEnabled && PipController.supportsPip(context)) {
+                                    GlassIconButton(
+                                        icon = Icons.Rounded.PictureInPictureAlt,
+                                        contentDescription = "Enter Picture-in-Picture",
+                                        onClick = onEnterPip,
+                                        testTag = "player_pip_button"
+                                    )
+                                }
                                 Box {
                                     GlassIconButton(
                                         icon = Icons.Rounded.Speed,
@@ -1389,6 +1439,7 @@ private fun PlayerControlsOverlay(
     isFullscreen: Boolean,
     orientationMode: PlayerOrientationMode,
     isPlaying: Boolean,
+    pipSupported: Boolean,
     title: String,
     positionMs: Long,
     durationMs: Long,
@@ -1397,9 +1448,8 @@ private fun PlayerControlsOverlay(
     aspectRatio: VideoAspectRatioMode,
     glowPrimary: Color,
     onToggleLock: () -> Unit,
-    onMinimize: () -> Unit,
+    onExitPlayer: () -> Unit,
     onEnterPip: () -> Unit,
-    onFloatOverApps: () -> Unit,
     onSwitchAudioMode: () -> Unit,
     onOpenQueue: () -> Unit,
     onPrevious: () -> Unit,
@@ -1468,11 +1518,11 @@ private fun PlayerControlsOverlay(
                     ) {
                         GlassIconButton(
                             icon = Icons.Rounded.KeyboardArrowDown,
-                            contentDescription = "Minimize player",
+                            contentDescription = "Exit video player",
                             size = 38.dp,
                             iconSize = 20.dp,
                             tint = Color.White,
-                            onClick = onMinimize,
+                            onClick = onExitPlayer,
                             testTag = "player_minimize_button"
                         )
                         Spacer(modifier = Modifier.width(8.dp))
@@ -1493,23 +1543,15 @@ private fun PlayerControlsOverlay(
                             tint = Color.White,
                             onClick = onSwitchAudioMode
                         )
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        if (pipSupported) {
                             GlassIconButton(
                                 icon = Icons.Rounded.PictureInPictureAlt,
-                                contentDescription = "Picture in Picture or Floating Overlay",
+                                contentDescription = "Picture in Picture",
                                 size = 36.dp,
                                 iconSize = 18.dp,
                                 tint = Color.White,
-                                onClick = onEnterPip
-                            )
-                        } else {
-                            GlassIconButton(
-                                icon = Icons.Rounded.PictureInPictureAlt,
-                                contentDescription = "Float over other apps",
-                                size = 36.dp,
-                                iconSize = 18.dp,
-                                tint = Color.White,
-                                onClick = onFloatOverApps
+                                onClick = onEnterPip,
+                                testTag = "player_top_pip_button"
                             )
                         }
                         GlassIconButton(
@@ -1742,15 +1784,3 @@ private fun GestureHudPill(text: String, modifier: Modifier = Modifier) {
     }
 }
 
-private fun enterPipMode(activity: Activity?, videoWidth: Int, videoHeight: Int) {
-    if (activity == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-    runCatching {
-        val w = videoWidth.takeIf { it > 0 } ?: 16
-        val h = videoHeight.takeIf { it > 0 } ?: 9
-        val ratio = Rational(w, h).coerceIn(Rational(100, 239), Rational(239, 100))
-        val params = PictureInPictureParams.Builder()
-            .setAspectRatio(ratio)
-            .build()
-        activity.enterPictureInPictureMode(params)
-    }
-}

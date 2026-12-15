@@ -115,13 +115,13 @@ jobs:
           fi
           echo "Verified Debug APK: $APK_PATH ($(stat -c%s "$APK_PATH") bytes)"
           mkdir -p build/ci-artifacts
-          cp "$APK_PATH" "build/ci-artifacts/lumina-debug.apk"
+          cp "$APK_PATH" "build/ci-artifacts/diablo-debug.apk"
 
       - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: Android-APK
-          path: build/ci-artifacts/lumina-debug.apk
+          path: build/ci-artifacts/diablo-debug.apk
           if-no-files-found: error
           retention-days: 30
 
@@ -236,14 +236,14 @@ jobs:
           TAG_SUFFIX="${GITHUB_REF_NAME:-manual}"
           TAG_SUFFIX="${TAG_SUFFIX//\//-}"
           mkdir -p build/ci-artifacts
-          cp "$APK_PATH" "build/ci-artifacts/lumina-${TAG_SUFFIX}-release.apk"
-          echo "Verified Signed Release APK: build/ci-artifacts/lumina-${TAG_SUFFIX}-release.apk ($(stat -c%s "$APK_PATH") bytes)"
+          cp "$APK_PATH" "build/ci-artifacts/diablo-${TAG_SUFFIX}-release.apk"
+          echo "Verified Signed Release APK: build/ci-artifacts/diablo-${TAG_SUFFIX}-release.apk ($(stat -c%s "$APK_PATH") bytes)"
 
       - name: Upload Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: Android-APK
-          path: build/ci-artifacts/lumina-*-release.apk
+          path: build/ci-artifacts/diablo-*-release.apk
           if-no-files-found: error
           retention-days: 90
 
@@ -254,20 +254,20 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tag_name: ${{ github.ref_name }}
-          name: "Lumina ${{ github.ref_name }}"
+          name: "𝑫𝒊𝒂𝒃𝒍𝒐 ${{ github.ref_name }}"
           draft: false
           prerelease: ${{ contains(github.ref_name, '-') }}
-          files: build/ci-artifacts/lumina-*-release.apk
+          files: build/ci-artifacts/diablo-*-release.apk
           body: |
-            ## Lumina Media Player ${{ github.ref_name }}
+            ## 𝑫𝒊𝒂𝒃𝒍𝒐 Media Player ${{ github.ref_name }}
 
             Automated signed Android Release APK built via GitHub Actions.
 
             ### Installation Instructions
-            1. Download `lumina-${{ github.ref_name }}-release.apk` from the **Assets** section below onto your Android device (Android 7.0 / API 24 or higher).
+            1. Download `diablo-${{ github.ref_name }}-release.apk` from the **Assets** section below onto your Android device (Android 7.0 / API 24 or higher).
             2. Tap the downloaded `.apk` file to install.
             3. If prompted by Android, enable **Install unknown apps** for your browser or file manager.
-            4. Launch **Lumina** and grant media access permissions to index your local videos and audio files.
+            4. Launch **𝑫𝒊𝒂𝒃𝒍𝒐** and grant media access permissions to index your local videos and audio files.
         continue-on-error: false
 
       - name: Remove Temporary Keystore

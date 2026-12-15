@@ -76,7 +76,7 @@ fun MediaPermissionEmptyCard(
         ) {
             Image(
                 painter = painterResource(id = R.drawable.img_empty_library_hero_1797258696592),
-                contentDescription = "Lumina local media showcase",
+                contentDescription = "Diablo local media showcase",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -92,7 +92,7 @@ fun MediaPermissionEmptyCard(
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "Grant video and audio access so Lumina can automatically scan your device MediaStore, extract ambient lighting palettes, and build your library.",
+                text = "Grant video and audio access so 𝑫𝒊𝒂𝒃𝒍𝒐 can automatically scan your device MediaStore, extract ambient lighting palettes, and build your library.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = tokens.textSecondary,
                 textAlign = TextAlign.Center

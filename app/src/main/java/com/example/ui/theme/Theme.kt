@@ -29,7 +29,7 @@ data class GlassTokens(
 )
 
 val LocalGlassTokens = staticCompositionLocalOf {
-    buildGlassTokens(GlassThemeConfig(), Color(0xFF38BDF8), Color(0xFFA855F7))
+    buildGlassTokens(GlassThemeConfig(), DiabloCrimson, DiabloViolet)
 }
 
 fun buildGlassTokens(
@@ -51,7 +51,7 @@ fun buildGlassTokens(
     val glassStrong = if (isLight) {
         Color.White.copy(alpha = (alpha + 0.30f).coerceIn(0.55f, 0.94f))
     } else {
-        Color(0xFF13192B).copy(alpha = (0.72f - alpha * 0.4f).coerceIn(0.45f, 0.88f))
+        DiabloSurfaceElevated.copy(alpha = (0.76f - alpha * 0.35f).coerceIn(0.48f, 0.90f))
     }
     val border = if (isLight) {
         Color.White.copy(alpha = (config.borderOpacity + 0.25f).coerceIn(0.25f, 0.85f))
@@ -68,7 +68,7 @@ fun buildGlassTokens(
         surfaceGlassStrong = glassStrong,
         borderGlass = border,
         textPrimary = if (isLight) Color(0xFF0F172A) else Color(0xFFF8FAFC),
-        textSecondary = if (isLight) Color(0xFF475569) else Color(0xFF94A3B8),
+        textSecondary = if (isLight) Color(0xFF475569) else Color(0xFFA1A1B5),
         cornerRadius = config.cornerRadiusDp.coerceIn(8f, 34f).dp,
         isLight = isLight
     )
@@ -103,9 +103,9 @@ fun LuminaTheme(
             secondary = tokens.secondaryAccent,
             tertiary = ambientPrimary,
             background = tokens.background,
-            surface = Color(0xFF0E1322),
-            surfaceVariant = Color(0xFF171E33),
-            onPrimary = Color(0xFF04101B),
+            surface = DiabloSurface,
+            surfaceVariant = DiabloSurfaceElevated,
+            onPrimary = Color.White,
             onSecondary = Color.White,
             onBackground = tokens.textPrimary,
             onSurface = tokens.textPrimary,

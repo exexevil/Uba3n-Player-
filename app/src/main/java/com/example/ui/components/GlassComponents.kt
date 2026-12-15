@@ -59,11 +59,11 @@ fun GlassSurface(
     val baseFill = if (tokens.isLight) {
         Color.White.copy(alpha = (fillAlpha + if (strong) 0.30f else 0.18f).coerceIn(0.32f, 0.94f))
     } else {
-        val darkTone = if (strong) Color(0xFF101627) else Color(0xFF141C31)
-        darkTone.copy(alpha = (1f - fillAlpha * 1.4f).coerceIn(0.42f, 0.88f))
+        val darkTone = if (strong) Color(0xFF101018) else Color(0xFF161622)
+        darkTone.copy(alpha = (1f - fillAlpha * 1.25f).coerceIn(0.46f, 0.90f))
     }
-    val highlightTop = Color.White.copy(alpha = if (tokens.isLight) 0.55f else 0.11f)
-    val highlightBottom = Color.White.copy(alpha = if (tokens.isLight) 0.15f else 0.02f)
+    val highlightTop = Color.White.copy(alpha = if (tokens.isLight) 0.55f else 0.09f)
+    val highlightBottom = Color.White.copy(alpha = if (tokens.isLight) 0.15f else 0.015f)
 
     val borderBrush = if (accentBorderColor != null) {
         Brush.linearGradient(
@@ -81,7 +81,7 @@ fun GlassSurface(
         )
     }
 
-    val elevation = (tokens.config.shadowIntensity * 14f).dp
+    val elevation = (tokens.config.shadowIntensity * 10f).dp
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(

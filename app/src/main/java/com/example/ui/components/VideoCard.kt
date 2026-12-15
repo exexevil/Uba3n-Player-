@@ -2,11 +2,9 @@ package com.example.ui.components
 
 import android.net.Uri
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -17,15 +15,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.outlined.FavoriteBorder
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -72,6 +65,7 @@ import com.example.domain.model.GestureRuleConfig
 import com.example.domain.model.LibraryPreferences
 import com.example.domain.model.MediaItemModel
 import com.example.gestures.effectiveSwipeDistancePx
+import com.example.ui.theme.DiabloCrimson
 import com.example.ui.theme.LocalGlassTokens
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -94,6 +88,7 @@ fun VideoMediaCard(
     onShowInfo: () -> Unit,
     onHide: () -> Unit,
     modifier: Modifier = Modifier,
+    onDelete: (() -> Unit)? = null,
     gesturesConfig: GesturePreferencesConfig = GesturePreferencesConfig(),
     onGestureFeedback: ((String) -> Unit)? = null
 ) {
@@ -188,7 +183,6 @@ fun VideoMediaCard(
                     totalDy += delta.y
                     if (!lockedHorizontal) {
                         if (abs(totalDy) > touchSlop && abs(totalDy) > abs(totalDx)) {
-                            // Vertical LazyColumn scroll takes over cleanly
                             break
                         }
                         if (abs(totalDx) > touchSlop && abs(totalDx) > abs(totalDy) * 1.4f) {
@@ -221,7 +215,7 @@ fun VideoMediaCard(
                     primaryColor = glowPrimary,
                     secondaryColor = glowSecondary,
                     enabled = cardGlowEnabled,
-                    intensity = ambientConfig.intensity,
+                    intensity = ambientConfig.intensity * 0.78f,
                     cornerRadius = tokens.cornerRadius
                 ),
             accentBorderColor = if (cardGlowEnabled) glowPrimary else null
@@ -237,7 +231,7 @@ fun VideoMediaCard(
                         .width(136.dp)
                         .aspectRatio(16f / 9f)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(Color.Black.copy(alpha = 0.45f))
+                        .background(Color.Black.copy(alpha = 0.55f))
                 ) {
                     AsyncImage(
                         model = imageRequest,
@@ -259,7 +253,7 @@ fun VideoMediaCard(
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
                                 .fillMaxWidth()
-                                .height(3.dp)
+                                .height(2.5.dp)
                         )
                     }
                 }
@@ -268,13 +262,14 @@ fun VideoMediaCard(
                     Text(
                         text = item.title,
                         style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
                         color = tokens.textPrimary,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = buildMetaSubtitle(item, libraryPrefs),
+                        text = buildYoutubeStyleMeta(item, libraryPrefs),
                         style = MaterialTheme.typography.bodySmall,
                         color = tokens.textSecondary,
                         maxLines = 1,
@@ -282,21 +277,26 @@ fun VideoMediaCard(
                     )
                 }
                 CardOverflowMenu(
+                    itemId = item.id,
                     expanded = menuExpanded,
                     onOpen = { menuExpanded = true },
                     onDismiss = { menuExpanded = false },
                     isFavorite = item.isFavorite,
+                    onPlay = onPlay,
                     onToggleFavorite = onToggleFavorite,
                     onPlayNext = onPlayNext,
                     onAddToQueue = onAddToQueue,
                     onAddToPlaylist = onAddToPlaylist,
                     onShare = onShare,
                     onShowInfo = onShowInfo,
-                    onHide = onHide
+                    onHide = onHide,
+                    onDelete = onDelete
                 )
             }
         }
     } else {
+        // Clean YouTube-style widescreen card: uncluttered 16:9 thumbnail + duration pill,
+        // below: Title + 3-dot menu, Artist (or folder fallback) • Date Added.
         GlassSurface(
             modifier = gestureCardModifier
                 .fillMaxWidth()
@@ -305,7 +305,7 @@ fun VideoMediaCard(
                     primaryColor = glowPrimary,
                     secondaryColor = glowSecondary,
                     enabled = cardGlowEnabled,
-                    intensity = ambientConfig.intensity,
+                    intensity = ambientConfig.intensity * 0.80f,
                     cornerRadius = tokens.cornerRadius
                 ),
             accentBorderColor = if (cardGlowEnabled) glowPrimary else null
@@ -319,9 +319,9 @@ fun VideoMediaCard(
                         .background(
                             Brush.linearGradient(
                                 listOf(
-                                    glowPrimary.copy(alpha = 0.22f),
-                                    Color(0xFF0A0D18),
-                                    glowSecondary.copy(alpha = 0.22f)
+                                    glowPrimary.copy(alpha = 0.18f),
+                                    Color(0xFF0A0A12),
+                                    glowSecondary.copy(alpha = 0.18f)
                                 )
                             )
                         )
@@ -335,39 +335,14 @@ fun VideoMediaCard(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(54.dp)
+                            .height(44.dp)
                             .align(Alignment.BottomCenter)
                             .background(
                                 Brush.verticalGradient(
-                                    listOf(Color.Transparent, Color.Black.copy(alpha = 0.65f))
+                                    listOf(Color.Transparent, Color.Black.copy(alpha = 0.52f))
                                 )
                             )
                     )
-                    if (libraryPrefs.showResolution && item.resolutionLabel != null) {
-                        ResolutionPill(
-                            label = item.resolutionLabel!!,
-                            accent = glowPrimary,
-                            modifier = Modifier
-                                .align(Alignment.TopStart)
-                                .padding(10.dp)
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .size(46.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.42f))
-                            .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.PlayArrow,
-                            contentDescription = "Play ${item.title}",
-                            tint = Color.White,
-                            modifier = Modifier.size(26.dp)
-                        )
-                    }
                     DurationBadge(
                         text = item.formattedDuration,
                         modifier = Modifier
@@ -378,11 +353,11 @@ fun VideoMediaCard(
                         LinearProgressIndicator(
                             progress = { item.progressFraction },
                             color = glowPrimary,
-                            trackColor = Color.White.copy(alpha = 0.28f),
+                            trackColor = Color.White.copy(alpha = 0.25f),
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
                                 .fillMaxWidth()
-                                .height(3.5.dp)
+                                .height(3.dp)
                         )
                     }
                 }
@@ -390,8 +365,8 @@ fun VideoMediaCard(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(start = 14.dp, end = 4.dp, top = 11.dp, bottom = 12.dp),
+                    verticalAlignment = Alignment.Top
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
@@ -404,35 +379,28 @@ fun VideoMediaCard(
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = buildMetaSubtitle(item, libraryPrefs),
+                            text = buildYoutubeStyleMeta(item, libraryPrefs),
                             style = MaterialTheme.typography.bodySmall,
                             color = tokens.textSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    IconButton(
-                        onClick = onToggleFavorite,
-                        modifier = Modifier.testTag("fav_video_${item.id}")
-                    ) {
-                        Icon(
-                            imageVector = if (item.isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                            contentDescription = if (item.isFavorite) "Remove favorite" else "Add favorite",
-                            tint = if (item.isFavorite) glowPrimary else tokens.textSecondary
-                        )
-                    }
                     CardOverflowMenu(
+                        itemId = item.id,
                         expanded = menuExpanded,
                         onOpen = { menuExpanded = true },
                         onDismiss = { menuExpanded = false },
                         isFavorite = item.isFavorite,
+                        onPlay = onPlay,
                         onToggleFavorite = onToggleFavorite,
                         onPlayNext = onPlayNext,
                         onAddToQueue = onAddToQueue,
                         onAddToPlaylist = onAddToPlaylist,
                         onShare = onShare,
                         onShowInfo = onShowInfo,
-                        onHide = onHide
+                        onHide = onHide,
+                        onDelete = onDelete
                     )
                 }
             }
@@ -444,32 +412,14 @@ fun VideoMediaCard(
 private fun DurationBadge(text: String, modifier: Modifier = Modifier) {
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(Color.Black.copy(alpha = 0.72f))
-            .border(0.75.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(6.dp))
+            .background(Color.Black.copy(alpha = 0.78f))
             .padding(horizontal = 7.dp, vertical = 3.dp)
     ) {
         Text(
             text = text,
-            style = MaterialTheme.typography.labelMedium,
-            color = Color.White
-        )
-    }
-}
-
-@Composable
-private fun ResolutionPill(label: String, accent: Color, modifier: Modifier = Modifier) {
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(Color.Black.copy(alpha = 0.58f))
-            .border(0.75.dp, accent.copy(alpha = 0.65f), RoundedCornerShape(8.dp))
-            .padding(horizontal = 7.dp, vertical = 3.dp)
-    ) {
-        Text(
-            text = label,
             style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Bold,
+            fontWeight = FontWeight.SemiBold,
             color = Color.White
         )
     }
@@ -477,21 +427,27 @@ private fun ResolutionPill(label: String, accent: Color, modifier: Modifier = Mo
 
 @Composable
 private fun CardOverflowMenu(
+    itemId: Long,
     expanded: Boolean,
     onOpen: () -> Unit,
     onDismiss: () -> Unit,
     isFavorite: Boolean,
+    onPlay: () -> Unit,
     onToggleFavorite: () -> Unit,
     onPlayNext: () -> Unit,
     onAddToQueue: () -> Unit,
     onAddToPlaylist: () -> Unit,
     onShare: () -> Unit,
     onShowInfo: () -> Unit,
-    onHide: () -> Unit
+    onHide: () -> Unit,
+    onDelete: (() -> Unit)?
 ) {
     val tokens = LocalGlassTokens.current
     Box {
-        IconButton(onClick = onOpen) {
+        IconButton(
+            onClick = onOpen,
+            modifier = Modifier.testTag("video_menu_$itemId")
+        ) {
             Icon(
                 imageVector = Icons.Filled.MoreVert,
                 contentDescription = "More options",
@@ -499,6 +455,18 @@ private fun CardOverflowMenu(
             )
         }
         DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+            DropdownMenuItem(
+                text = { Text("Play") },
+                onClick = { onDismiss(); onPlay() }
+            )
+            DropdownMenuItem(
+                text = { Text(if (isFavorite) "Remove from Favorites" else "Add to Favorites") },
+                onClick = { onDismiss(); onToggleFavorite() }
+            )
+            DropdownMenuItem(
+                text = { Text("Add to Playlist") },
+                onClick = { onDismiss(); onAddToPlaylist() }
+            )
             DropdownMenuItem(
                 text = { Text("Play Next") },
                 onClick = { onDismiss(); onPlayNext() }
@@ -508,36 +476,32 @@ private fun CardOverflowMenu(
                 onClick = { onDismiss(); onAddToQueue() }
             )
             DropdownMenuItem(
-                text = { Text("Add to Playlist") },
-                onClick = { onDismiss(); onAddToPlaylist() }
-            )
-            DropdownMenuItem(
-                text = { Text(if (isFavorite) "Remove from Favorites" else "Add to Favorites") },
-                onClick = { onDismiss(); onToggleFavorite() }
+                text = { Text("Video Details") },
+                onClick = { onDismiss(); onShowInfo() }
             )
             DropdownMenuItem(
                 text = { Text("Share") },
                 onClick = { onDismiss(); onShare() }
             )
             DropdownMenuItem(
-                text = { Text("File Info") },
-                onClick = { onDismiss(); onShowInfo() }
-            )
-            DropdownMenuItem(
                 text = { Text("Hide from Library") },
                 onClick = { onDismiss(); onHide() }
             )
+            if (onDelete != null) {
+                DropdownMenuItem(
+                    text = { Text("Delete", color = DiabloCrimson) },
+                    onClick = { onDismiss(); onDelete() }
+                )
+            }
         }
     }
 }
 
-private fun buildMetaSubtitle(item: MediaItemModel, prefs: LibraryPreferences): String {
-    val parts = mutableListOf(item.folderName)
-    if (prefs.showFileSize && item.sizeBytes > 0L) {
-        parts.add(item.formattedSize)
-    }
+private fun buildYoutubeStyleMeta(item: MediaItemModel, prefs: LibraryPreferences): String {
+    val channelOrArtist = item.artist.takeIf { it.isNotBlank() && it != "<unknown>" } ?: item.folderName
+    val parts = mutableListOf(channelOrArtist)
     if (prefs.showDateInfo && item.dateAddedSec > 0L) {
-        val dateStr = SimpleDateFormat("MMM d", Locale.getDefault())
+        val dateStr = SimpleDateFormat("MMM d, yyyy", Locale.getDefault())
             .format(Date(item.dateAddedSec * 1000L))
         parts.add(dateStr)
     }

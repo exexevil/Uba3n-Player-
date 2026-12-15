@@ -27,17 +27,21 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ClosedCaption
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayCircle
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VideoLibrary
@@ -68,33 +72,38 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.domain.model.MediaItemModel
-import com.example.domain.model.MediaType
-import com.example.domain.model.MiniPlayerPosition
 import com.example.domain.model.PlayerOrientationMode
 import com.example.domain.model.VideoAspectRatioMode
 import com.example.ui.LuminaViewModel
 import com.example.ui.components.GlassChip
 import com.example.ui.components.GlassIconButton
 import com.example.ui.components.GlassSurface
-import com.example.ui.miniplayer.AudioMiniPlayer
 import com.example.ui.theme.LocalGlassTokens
 
 enum class SettingsDestination(val title: String) {
     HUB("Settings"),
     APPEARANCE("Themes & Glass"),
+    APP_ICON("App Icon"),
     AMBIENT("Ambient Lighting"),
-    VIDEO_PLAYER("Video Player"),
-    GESTURES("Gesture Controls"),
-    ACTION_BAR("Playback Action Bar"),
-    MINI_PLAYER("Mini-Player"),
-    AUDIO_MODE("Audio Mode"),
-    SUBTITLES("Subtitles"),
-    LIBRARY("Library & Playback"),
     NAVIGATION("Navigation Bar"),
+    EQUALIZER("Equalizer & Effects"),
+    AUDIO_MINI_PLAYER("Audio Mini-Player"),
+    AUDIO_MODE("Audio Mode"),
+    PIP("Picture-in-Picture"),
+    VIDEO_PLAYER("Video Player"),
+    ACTION_BAR("Playback Action Bar"),
+    GESTURES("Gesture Controls"),
+    SUBTITLES("Subtitles"),
+    LIBRARY("Library & Storage"),
+    PERFORMANCE("Performance & Battery"),
     BACKUP("Backup & Restore"),
-    ABOUT("About Lumina")
+    ABOUT("About 𝑫𝒊𝒂𝒃𝒍𝒐")
 }
+
+private data class SettingsHubGroup(
+    val sectionTitle: String,
+    val items: List<Triple<SettingsDestination, ImageVector, String>>
+)
 
 @Composable
 fun SettingsScreen(
@@ -131,7 +140,7 @@ fun SettingsScreen(
         ) {
             if (destination != SettingsDestination.HUB) {
                 GlassIconButton(
-                    icon = Icons.Rounded.ArrowBack,
+                    icon = Icons.AutoMirrored.Rounded.ArrowBack,
                     contentDescription = "Back to settings",
                     onClick = { destination = SettingsDestination.HUB },
                     testTag = "settings_back_button"
@@ -152,19 +161,29 @@ fun SettingsScreen(
                 bottomContentPadding = bottomContentPadding
             )
             SettingsDestination.APPEARANCE -> ThemeCustomizationScreen(viewModel, bottomContentPadding)
+            SettingsDestination.APP_ICON -> AppIconSettingsView(viewModel, bottomContentPadding)
             SettingsDestination.AMBIENT -> AmbientCustomizationScreen(viewModel, bottomContentPadding)
-            SettingsDestination.GESTURES -> GestureManagerScreen(viewModel, bottomContentPadding)
-            SettingsDestination.ACTION_BAR -> ActionBarCustomizationScreen(viewModel, bottomContentPadding)
-            SettingsDestination.MINI_PLAYER -> MiniPlayerCustomizationScreen(viewModel, bottomContentPadding)
             SettingsDestination.NAVIGATION -> NavBarCustomizationScreen(viewModel, bottomContentPadding)
+            SettingsDestination.EQUALIZER -> EqualizerSettingsView(viewModel, bottomContentPadding)
+            SettingsDestination.AUDIO_MINI_PLAYER -> AudioMiniPlayerSettingsView(viewModel, bottomContentPadding)
+            SettingsDestination.AUDIO_MODE -> AudioModeSettingsView(
+                viewModel = viewModel,
+                bottomContentPadding = bottomContentPadding,
+                onOpenAudioMiniSettings = { destination = SettingsDestination.AUDIO_MINI_PLAYER },
+                onOpenEqualizer = { destination = SettingsDestination.EQUALIZER }
+            )
+            SettingsDestination.PIP -> PipSettingsView(viewModel, bottomContentPadding)
             SettingsDestination.VIDEO_PLAYER -> VideoPlayerSettingsView(
                 viewModel = viewModel,
                 bottomContentPadding = bottomContentPadding,
-                onOpenGestures = { destination = SettingsDestination.GESTURES }
+                onOpenGestures = { destination = SettingsDestination.GESTURES },
+                onOpenPip = { destination = SettingsDestination.PIP }
             )
-            SettingsDestination.AUDIO_MODE -> AudioModeSettingsView(viewModel, bottomContentPadding)
+            SettingsDestination.ACTION_BAR -> ActionBarCustomizationScreen(viewModel, bottomContentPadding)
+            SettingsDestination.GESTURES -> GestureManagerScreen(viewModel, bottomContentPadding)
             SettingsDestination.SUBTITLES -> SubtitleSettingsView(viewModel, bottomContentPadding)
             SettingsDestination.LIBRARY -> LibrarySettingsView(viewModel, bottomContentPadding)
+            SettingsDestination.PERFORMANCE -> PerformanceSettingsView(viewModel, bottomContentPadding)
             SettingsDestination.BACKUP -> BackupRestoreScreen(viewModel, bottomContentPadding)
             SettingsDestination.ABOUT -> AboutSettingsView(bottomContentPadding)
         }
@@ -176,40 +195,78 @@ private fun SettingsHubList(
     onNavigate: (SettingsDestination) -> Unit,
     bottomContentPadding: Dp
 ) {
-    val entries = listOf(
-        Triple(SettingsDestination.APPEARANCE, Icons.Rounded.Palette, "7 glass presets, custom accents & transparency"),
-        Triple(SettingsDestination.AMBIENT, Icons.Rounded.AutoAwesome, "Dynamic thumbnail glow, blur, spread & live preview"),
-        Triple(SettingsDestination.GESTURES, Icons.Rounded.TouchApp, "Video, mini-player, audio, library & conflict detector"),
-        Triple(SettingsDestination.VIDEO_PLAYER, Icons.Rounded.PlayCircle, "Portrait/Landscape default, aspect ratio & PiP"),
-        Triple(SettingsDestination.MINI_PLAYER, Icons.Rounded.PictureInPictureAlt, "1.3s auto-hide, free resize, presets, snap & live preview"),
-        Triple(SettingsDestination.AUDIO_MODE, Icons.Rounded.Headphones, "Vinyl artwork, backdrop & independent Audio Mini-Player"),
-        Triple(SettingsDestination.ACTION_BAR, Icons.Rounded.Tune, "Reorder, toggle, glow, blur & pill sizing"),
-        Triple(SettingsDestination.SUBTITLES, Icons.Rounded.ClosedCaption, "Style, timing delay & OpenSubtitles API key"),
-        Triple(SettingsDestination.LIBRARY, Icons.Rounded.VideoLibrary, "Card density, badges & hidden media management"),
-        Triple(SettingsDestination.NAVIGATION, Icons.Rounded.Navigation, "Floating glass bar style, blur & indicators"),
-        Triple(SettingsDestination.BACKUP, Icons.Rounded.Backup, "Local, SAF & Google Drive settings backup"),
-        Triple(SettingsDestination.ABOUT, Icons.Rounded.Info, "Lumina architecture & media capabilities")
-    )
+    val tokens = LocalGlassTokens.current
+    val groups = remember {
+        listOf(
+            SettingsHubGroup(
+                sectionTitle = "Appearance & Brand",
+                items = listOf(
+                    Triple(SettingsDestination.APPEARANCE, Icons.Rounded.Palette, "Diablo Crimson + 7 glass presets, accents & blur"),
+                    Triple(SettingsDestination.APP_ICON, Icons.Rounded.Apps, "5 custom adaptive launcher icon styles"),
+                    Triple(SettingsDestination.AMBIENT, Icons.Rounded.AutoAwesome, "5 curated palettes, dynamic glow, blur & spread"),
+                    Triple(SettingsDestination.NAVIGATION, Icons.Rounded.Navigation, "Reorder tabs, hide tabs, icon styles, height & blur")
+                )
+            ),
+            SettingsHubGroup(
+                sectionTitle = "Audio & DSP",
+                items = listOf(
+                    Triple(SettingsDestination.EQUALIZER, Icons.Rounded.GraphicEq, "Multiband EQ presets, bass boost, L/R balance & sleep timer"),
+                    Triple(SettingsDestination.AUDIO_MINI_PLAYER, Icons.Rounded.MusicNote, "5 presets, live preview, colors, dimensions & auto-hide"),
+                    Triple(SettingsDestination.AUDIO_MODE, Icons.Rounded.Headphones, "Vinyl artwork, ambient backdrop & playback speed chip")
+                )
+            ),
+            SettingsHubGroup(
+                sectionTitle = "Video & Picture-in-Picture",
+                items = listOf(
+                    Triple(SettingsDestination.PIP, Icons.Rounded.PictureInPictureAlt, "Native Android PiP auto-enter, remote actions & aspect"),
+                    Triple(SettingsDestination.VIDEO_PLAYER, Icons.Rounded.PlayCircle, "Portrait/Landscape default, aspect ratio & speed"),
+                    Triple(SettingsDestination.ACTION_BAR, Icons.Rounded.Tune, "Reorder, toggle, glow, blur & pill sizing")
+                )
+            ),
+            SettingsHubGroup(
+                sectionTitle = "Library, Controls & System",
+                items = listOf(
+                    Triple(SettingsDestination.GESTURES, Icons.Rounded.TouchApp, "Video, audio, nav bar gestures & conflict detector"),
+                    Triple(SettingsDestination.SUBTITLES, Icons.Rounded.ClosedCaption, "Style, timing delay & OpenSubtitles API key"),
+                    Triple(SettingsDestination.LIBRARY, Icons.Rounded.VideoLibrary, "Card layout, metadata & hidden media management"),
+                    Triple(SettingsDestination.PERFORMANCE, Icons.Rounded.Speed, "Animation smoothness, ambient cap & thumbnail cache"),
+                    Triple(SettingsDestination.BACKUP, Icons.Rounded.Backup, "Local, SAF & Google Drive settings backup"),
+                    Triple(SettingsDestination.ABOUT, Icons.Rounded.Info, "𝑫𝒊𝒂𝒃𝒍𝒐 media engine & architecture")
+                )
+            )
+        )
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
             start = 16.dp,
             end = 16.dp,
-            top = 6.dp,
+            top = 4.dp,
             bottom = bottomContentPadding + 16.dp
         ),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        entries.forEach { (dest, icon, subtitle) ->
-            item(key = dest.name) {
-                SettingsCategoryRow(
-                    title = dest.title,
-                    subtitle = subtitle,
-                    icon = icon,
-                    onClick = { onNavigate(dest) },
-                    testTag = "settings_cat_${dest.name.lowercase()}"
+        groups.forEach { group ->
+            item(key = "header_${group.sectionTitle}") {
+                Text(
+                    text = group.sectionTitle,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = tokens.primaryAccent,
+                    modifier = Modifier.padding(top = 6.dp, start = 4.dp)
                 )
+            }
+            group.items.forEach { (dest, icon, subtitle) ->
+                item(key = dest.name) {
+                    SettingsCategoryRow(
+                        title = dest.title,
+                        subtitle = subtitle,
+                        icon = icon,
+                        onClick = { onNavigate(dest) },
+                        testTag = "settings_cat_${dest.name.lowercase()}"
+                    )
+                }
             }
         }
     }
@@ -260,7 +317,8 @@ private fun SettingsCategoryRow(
 private fun VideoPlayerSettingsView(
     viewModel: LuminaViewModel,
     bottomContentPadding: Dp,
-    onOpenGestures: () -> Unit
+    onOpenGestures: () -> Unit,
+    onOpenPip: () -> Unit
 ) {
     val tokens = LocalGlassTokens.current
     val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -311,7 +369,7 @@ private fun VideoPlayerSettingsView(
 
         SettingsToggleCard(
             title = "Remember Orientation Preference",
-            subtitle = "Keep last used Portrait/Landscape mode across videos (off = always start Portrait)",
+            subtitle = "Keep last used Portrait/Landscape mode across videos",
             checked = p.rememberOrientationPreference,
             onCheckedChange = { viewModel.updatePlayerPrefs(p.copy(rememberOrientationPreference = it)) }
         )
@@ -346,32 +404,29 @@ private fun VideoPlayerSettingsView(
             onCheckedChange = { viewModel.updatePlayerPrefs(p.copy(keepScreenOn = it)) }
         )
 
+        OutlinedButton(onClick = onOpenPip, modifier = Modifier.fillMaxWidth()) {
+            Icon(Icons.Rounded.PictureInPictureAlt, contentDescription = null)
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("Configure Native Picture-in-Picture")
+        }
+
         OutlinedButton(onClick = onOpenGestures, modifier = Modifier.fillMaxWidth()) {
             Icon(Icons.Rounded.TouchApp, contentDescription = null)
             Spacer(modifier = Modifier.width(6.dp))
-            Text("Customize All 12 Video Player Gestures")
+            Text("Customize Video Player Gestures")
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun AudioModeSettingsView(viewModel: LuminaViewModel, bottomContentPadding: Dp) {
-    val tokens = LocalGlassTokens.current
+private fun AudioModeSettingsView(
+    viewModel: LuminaViewModel,
+    bottomContentPadding: Dp,
+    onOpenAudioMiniSettings: () -> Unit,
+    onOpenEqualizer: () -> Unit
+) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val a = settings.audioModePrefs
-    val sampleTrack = remember {
-        MediaItemModel(
-            id = 0L,
-            mediaKey = "audio_preview",
-            contentUri = "",
-            type = MediaType.AUDIO,
-            title = "Midnight Synthwave",
-            displayName = "midnight_synth.mp3",
-            artist = "Lumina Audio Engine",
-            durationMs = 215_000L
-        )
-    }
 
     Column(
         modifier = Modifier
@@ -381,23 +436,6 @@ private fun AudioModeSettingsView(viewModel: LuminaViewModel, bottomContentPaddi
             .padding(bottom = bottomContentPadding + 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("Live Audio Mini-Player Preview (Tap to reveal auto-hidden controls)", style = MaterialTheme.typography.titleSmall, color = tokens.textPrimary)
-        AudioMiniPlayer(
-            item = sampleTrack,
-            isPlaying = true,
-            positionMs = 82_000L,
-            durationMs = 215_000L,
-            prefs = a,
-            ambientConfig = settings.ambient,
-            ambientEngine = viewModel.ambientEngine,
-            gesturesConfig = settings.gestures,
-            onExpand = {},
-            onTogglePlayPause = {},
-            onPrevious = {},
-            onNext = {},
-            onClose = {}
-        )
-
         SettingsToggleCard(
             title = "Rotating Vinyl Artwork",
             subtitle = "Spin artwork disc smoothly while playing in Audio Mode",
@@ -416,151 +454,23 @@ private fun AudioModeSettingsView(viewModel: LuminaViewModel, bottomContentPaddi
             checked = a.showPlaybackSpeedChip,
             onCheckedChange = { viewModel.updateAudioModePrefs(a.copy(showPlaybackSpeedChip = it)) }
         )
+        SettingsToggleCard(
+            title = "Continue Audio in Background",
+            subtitle = "Keep background MediaSession service active across apps",
+            checked = a.continueInBackground,
+            onCheckedChange = { viewModel.updateAudioModePrefs(a.copy(continueInBackground = it)) }
+        )
 
-        Text("Independent Audio Mini-Player Customization", style = MaterialTheme.typography.titleSmall, color = tokens.textPrimary)
-        GlassSurface(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Width: ${(a.miniPlayerWidthFraction * 100).toInt()}%", color = tokens.textPrimary)
-                Slider(
-                    value = a.miniPlayerWidthFraction,
-                    onValueChange = { viewModel.updateAudioModePrefs(a.copy(miniPlayerWidthFraction = it)) },
-                    valueRange = 0.65f..1.0f
-                )
-                Text("Height: ${a.miniPlayerHeightDp.toInt()} dp", color = tokens.textPrimary)
-                Slider(
-                    value = a.miniPlayerHeightDp,
-                    onValueChange = { viewModel.updateAudioModePrefs(a.copy(miniPlayerHeightDp = it)) },
-                    valueRange = 56f..96f
-                )
-                Text("Corner Radius: ${a.miniPlayerCornerRadiusDp.toInt()} dp", color = tokens.textPrimary)
-                Slider(
-                    value = a.miniPlayerCornerRadiusDp,
-                    onValueChange = { viewModel.updateAudioModePrefs(a.copy(miniPlayerCornerRadiusDp = it)) },
-                    valueRange = 12f..36f
-                )
-                Text("Glass Transparency: ${(a.miniPlayerTransparency * 100).toInt()}%", color = tokens.textPrimary)
-                Slider(
-                    value = a.miniPlayerTransparency,
-                    onValueChange = { viewModel.updateAudioModePrefs(a.copy(miniPlayerTransparency = it)) },
-                    valueRange = 0.08f..0.60f
-                )
-                Text("Glass Blur: ${a.miniPlayerBlurDp.toInt()} dp", color = tokens.textPrimary)
-                Slider(
-                    value = a.miniPlayerBlurDp,
-                    onValueChange = { viewModel.updateAudioModePrefs(a.copy(miniPlayerBlurDp = it)) },
-                    valueRange = 0f..36f
-                )
-                Text("Border Thickness: ${"%.1f".format(a.miniPlayerBorderThicknessDp)} dp", color = tokens.textPrimary)
-                Slider(
-                    value = a.miniPlayerBorderThicknessDp,
-                    onValueChange = { viewModel.updateAudioModePrefs(a.copy(miniPlayerBorderThicknessDp = it)) },
-                    valueRange = 0.5f..3.0f
-                )
-                Text("Glow Intensity: ${(a.miniPlayerGlowIntensity * 100).toInt()}%", color = tokens.textPrimary)
-                Slider(
-                    value = a.miniPlayerGlowIntensity,
-                    onValueChange = { viewModel.updateAudioModePrefs(a.copy(miniPlayerGlowIntensity = it)) },
-                    valueRange = 0f..1.4f
-                )
-                Text("Dock Position", color = tokens.textPrimary)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MiniPlayerPosition.entries.forEach { pos ->
-                        GlassChip(
-                            label = pos.displayName,
-                            selected = a.miniPlayerPosition == pos,
-                            onClick = { viewModel.updateAudioModePrefs(a.copy(miniPlayerPosition = pos)) }
-                        )
-                    }
-                }
-                ColorSwatchPickerRow(
-                    label = "Custom Border Color (when Ambient Border is off)",
-                    selectedArgb = a.miniPlayerBorderColorArgb,
-                    onSelect = { viewModel.updateAudioModePrefs(a.copy(miniPlayerBorderColorArgb = it, miniPlayerAccentBorder = false)) }
-                )
-            }
+        OutlinedButton(onClick = onOpenAudioMiniSettings, modifier = Modifier.fillMaxWidth()) {
+            Icon(Icons.Rounded.MusicNote, contentDescription = null)
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("Customize Audio Mini-Player")
         }
-
-        GlassSurface(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Auto-Hide Audio Mini Controls", style = MaterialTheme.typography.titleSmall, color = tokens.textPrimary)
-                        Text("Fade buttons out after inactivity while preserving art & progress", style = MaterialTheme.typography.bodySmall, color = tokens.textSecondary)
-                    }
-                    Switch(
-                        checked = a.miniPlayerAutoHideControls,
-                        onCheckedChange = { viewModel.updateAudioModePrefs(a.copy(miniPlayerAutoHideControls = it)) }
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Auto-Hide Delay: ${a.miniPlayerAutoHideDelayMs} ms (${"%.1f".format(a.miniPlayerAutoHideDelayMs / 1000f)}s)", color = tokens.textPrimary)
-                    GlassChip(
-                        label = "Reset 1.3s",
-                        selected = a.miniPlayerAutoHideDelayMs == 1300L,
-                        onClick = { viewModel.updateAudioModePrefs(a.copy(miniPlayerAutoHideDelayMs = 1300L)) }
-                    )
-                }
-                Slider(
-                    value = a.miniPlayerAutoHideDelayMs.toFloat(),
-                    onValueChange = {
-                        val snapped = ((it / 100f).toInt() * 100L).coerceIn(500L, 5000L)
-                        viewModel.updateAudioModePrefs(a.copy(miniPlayerAutoHideDelayMs = snapped))
-                    },
-                    valueRange = 500f..5000f
-                )
-                Text("Fade Animation Duration: ${a.miniPlayerFadeAnimationDurationMs} ms", color = tokens.textPrimary)
-                Slider(
-                    value = a.miniPlayerFadeAnimationDurationMs.toFloat(),
-                    onValueChange = { viewModel.updateAudioModePrefs(a.copy(miniPlayerFadeAnimationDurationMs = it.toInt().coerceIn(80, 500))) },
-                    valueRange = 80f..500f
-                )
-            }
+        OutlinedButton(onClick = onOpenEqualizer, modifier = Modifier.fillMaxWidth()) {
+            Icon(Icons.Rounded.GraphicEq, contentDescription = null)
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("Open Equalizer, Balance & Sleep Timer")
         }
-
-        SettingsToggleCard(
-            title = "Compact Audio Mini-Player Layout",
-            subtitle = "Streamlined bar hiding the dedicated expand icon",
-            checked = a.miniPlayerCompactLayout,
-            onCheckedChange = { viewModel.updateAudioModePrefs(a.copy(miniPlayerCompactLayout = it)) }
-        )
-        SettingsToggleCard(
-            title = "Show Artwork in Mini-Player",
-            subtitle = "Display album art or video frame in Audio Mini-Player",
-            checked = a.miniPlayerShowArtwork,
-            onCheckedChange = { viewModel.updateAudioModePrefs(a.copy(miniPlayerShowArtwork = it)) }
-        )
-        SettingsToggleCard(
-            title = "Spinning Mini Artwork",
-            subtitle = "Rotate circular vinyl artwork while audio plays",
-            checked = a.miniPlayerSpinArtwork,
-            onCheckedChange = { viewModel.updateAudioModePrefs(a.copy(miniPlayerSpinArtwork = it)) }
-        )
-        SettingsToggleCard(
-            title = "Show Next / Previous Controls",
-            subtitle = "Quick track skipping directly from Audio Mini-Player",
-            checked = a.miniPlayerShowNextPrev,
-            onCheckedChange = { viewModel.updateAudioModePrefs(a.copy(miniPlayerShowNextPrev = it)) }
-        )
-        SettingsToggleCard(
-            title = "Show Progress Indicator",
-            subtitle = "Ambient gradient progress line at the bottom edge",
-            checked = a.miniPlayerShowProgress,
-            onCheckedChange = { viewModel.updateAudioModePrefs(a.copy(miniPlayerShowProgress = it)) }
-        )
-        SettingsToggleCard(
-            title = "Ambient Accent Border",
-            subtitle = "Glow border synced to active track colors",
-            checked = a.miniPlayerAccentBorder,
-            onCheckedChange = { viewModel.updateAudioModePrefs(a.copy(miniPlayerAccentBorder = it)) }
-        )
     }
 }
 
@@ -585,7 +495,7 @@ private fun SubtitleSettingsView(viewModel: LuminaViewModel, bottomContentPaddin
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(110.dp)
-                    .background(Color(0xFF0A1020))
+                    .background(Color(0xFF0A0A12))
                     .padding(16.dp),
                 contentAlignment = Alignment.BottomCenter
             ) {
@@ -638,8 +548,8 @@ private fun SubtitleSettingsView(viewModel: LuminaViewModel, bottomContentPaddin
                     listOf(
                         "White" to 0xFFFFFFFFL,
                         "Yellow" to 0xFFFDE047L,
-                        "Cyan" to 0xFF38BDF8L,
-                        "Emerald" to 0xFF34D399L
+                        "Crimson" to 0xFFDC2626L,
+                        "Violet" to 0xFF8B5CF6L
                     ).forEach { (name, argb) ->
                         GlassChip(
                             label = name,
@@ -692,27 +602,21 @@ private fun LibrarySettingsView(viewModel: LuminaViewModel, bottomContentPadding
     ) {
         SettingsToggleCard(
             title = "Compact Video Cards",
-            subtitle = "Use denser horizontal thumbnail rows in Library",
+            subtitle = "Use denser card proportions across lists",
             checked = l.compactCards,
             onCheckedChange = { viewModel.updateLibraryPrefs(l.copy(compactCards = it)) }
         )
         SettingsToggleCard(
-            title = "Show Resolution Badges",
-            subtitle = "Display 4K / 1080p / 720p badges on video cards",
-            checked = l.showResolution,
-            onCheckedChange = { viewModel.updateLibraryPrefs(l.copy(showResolution = it)) }
-        )
-        SettingsToggleCard(
-            title = "Show File Size",
-            subtitle = "Include file size metadata on cards",
-            checked = l.showFileSize,
-            onCheckedChange = { viewModel.updateLibraryPrefs(l.copy(showFileSize = it)) }
-        )
-        SettingsToggleCard(
             title = "Show Date Added",
-            subtitle = "Include MediaStore date info on cards",
+            subtitle = "Include date added alongside folder/artist below thumbnails",
             checked = l.showDateInfo,
             onCheckedChange = { viewModel.updateLibraryPrefs(l.copy(showDateInfo = it)) }
+        )
+        SettingsToggleCard(
+            title = "Auto-Scan on Launch",
+            subtitle = "Automatically refresh device MediaStore index when opening 𝑫𝒊𝒂𝒃𝒍𝒐",
+            checked = l.autoScanOnLaunch,
+            onCheckedChange = { viewModel.updateLibraryPrefs(l.copy(autoScanOnLaunch = it)) }
         )
         OutlinedButton(
             onClick = { viewModel.unhideAllMedia() },
@@ -742,10 +646,10 @@ private fun AboutSettingsView(bottomContentPadding: Dp) {
     ) {
         GlassSurface(modifier = Modifier.fillMaxWidth(), strong = true) {
             Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Lumina Media Player", style = MaterialTheme.typography.headlineSmall, color = tokens.textPrimary)
-                Text("Version 1.0 • Android Media3 & Glassmorphism Engine", style = MaterialTheme.typography.bodyMedium, color = tokens.primaryAccent)
+                Text("𝑫𝒊𝒂𝒃𝒍𝒐 Media Player", style = MaterialTheme.typography.headlineSmall, color = tokens.textPrimary)
+                Text("Android Media3 • Native PiP • Obsidian Glass Engine", style = MaterialTheme.typography.bodyMedium, color = tokens.primaryAccent)
                 Text(
-                    "Built with Jetpack Compose, AndroidX Media3 ExoPlayer, MediaSessionService for background playback & lock-screen controls, Palette-powered dynamic ambient lighting, customizable gesture engine, freely resizable floating mini-player, Room persistence, and versioned local/SAF/Google Drive settings backup.",
+                    "Built with Jetpack Compose, AndroidX Media3 ExoPlayer, MediaSessionService for background playback & lock-screen controls, real hardware Equalizer + Stereo Balance DSP, native Android Picture-in-Picture, Palette-powered dynamic ambient lighting, customizable navigation & gesture engine, Room persistence, and versioned local/SAF/Google Drive backup.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = tokens.textSecondary
                 )
@@ -782,6 +686,7 @@ fun SettingsToggleCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ColorSwatchPickerRow(
     label: String,
@@ -790,20 +695,24 @@ fun ColorSwatchPickerRow(
 ) {
     val tokens = LocalGlassTokens.current
     val swatches = listOf(
+        0xFFDC2626L,
+        0xFF8B5CF6L,
         0xFF38BDF8L,
-        0xFFA855F7L,
         0xFF34D399L,
-        0xFFF472B6L,
+        0xFFF43F5EL,
         0xFFFB923CL,
-        0xFF3B82F6L,
+        0xFF2563EBL,
         0xFFE2E8F0L,
-        0xFF070912L,
-        0xFF060E14L,
+        0xFF06060AL,
+        0xFF0E0E15L,
         0xFFF1F5F9L
     )
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(label, style = MaterialTheme.typography.labelLarge, color = tokens.textPrimary)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             swatches.forEach { argb ->
                 val isSelected = selectedArgb == argb
                 Box(

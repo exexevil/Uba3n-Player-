@@ -46,6 +46,8 @@ import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -124,8 +126,12 @@ fun AudioModeScreen(
     )
 
     var speedMenuOpen by remember { mutableStateOf(false) }
+    var showEqualizerSheet by remember { mutableStateOf(false) }
     var draggingProgress by remember { mutableStateOf(false) }
     var sliderVal by remember { mutableFloatStateOf(0f) }
+    val eqConfig by viewModel.audioEffects.config.collectAsStateWithLifecycle()
+    val sleepRemainingMs by viewModel.audioEffects.sleepRemainingMs.collectAsStateWithLifecycle()
+    val stopAfterTrack by viewModel.audioEffects.stopAfterCurrentTrack.collectAsStateWithLifecycle()
     val duration = playbackState.durationMs.coerceAtLeast(1L)
     val currentFraction = if (draggingProgress) sliderVal else {
         (playbackState.currentPositionMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
@@ -278,7 +284,7 @@ fun AudioModeScreen(
                 Spacer(modifier = Modifier.height(14.dp))
 
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     GlassIconButton(
@@ -291,6 +297,20 @@ fun AudioModeScreen(
                         icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
                         contentDescription = "Add to Playlist",
                         onClick = { viewModel.openAddToPlaylistDialog(item) }
+                    )
+                    GlassIconButton(
+                        icon = Icons.Rounded.Tune,
+                        contentDescription = "Equalizer and audio effects",
+                        active = eqConfig.enabled || eqConfig.channelBalance != 0f,
+                        onClick = { showEqualizerSheet = true },
+                        testTag = "audio_mode_equalizer_button"
+                    )
+                    GlassIconButton(
+                        icon = Icons.Rounded.Timer,
+                        contentDescription = "Sleep timer",
+                        active = sleepRemainingMs > 0L || stopAfterTrack,
+                        onClick = { showEqualizerSheet = true },
+                        testTag = "audio_mode_sleep_timer_button"
                     )
                     GlassIconButton(
                         icon = Icons.Rounded.Share,
@@ -321,6 +341,19 @@ fun AudioModeScreen(
                             }
                         }
                     }
+                }
+
+                if (sleepRemainingMs > 0L || stopAfterTrack) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = if (stopAfterTrack) {
+                            "Sleep Timer: Stopping after current track"
+                        } else {
+                            "Sleep Timer: ${formatDurationMs(sleepRemainingMs)} remaining"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = glowPrimary
+                    )
                 }
 
                 Spacer(modifier = Modifier.height(18.dp))
@@ -413,5 +446,12 @@ fun AudioModeScreen(
 
             Spacer(modifier = Modifier.weight(0.5f))
         }
+    }
+
+    if (showEqualizerSheet) {
+        AudioEqualizerSheet(
+            audioEffects = viewModel.audioEffects,
+            onDismiss = { showEqualizerSheet = false }
+        )
     }
 }

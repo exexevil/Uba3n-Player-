@@ -2,6 +2,7 @@ package com.example.ui
 
 import android.app.Application
 import android.content.Intent
+import android.content.IntentSender
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -10,12 +11,15 @@ import com.example.ambient.AmbientColorEngine
 import com.example.backup.BackupRestorePreview
 import com.example.backup.DriveAuthOutcome
 import com.example.backup.LocalBackupFileInfo
+import com.example.data.mediastore.MediaDeleteResult
 import com.example.data.mediastore.MediaPermissionsState
 import com.example.domain.model.AmbientLightingConfig
+import com.example.domain.model.AppIconVariant
 import com.example.domain.model.AudioAlbumGroup
 import com.example.domain.model.AudioArtistGroup
 import com.example.domain.model.AudioModePreferences
 import com.example.domain.model.AudioSection
+import com.example.domain.model.EqualizerConfig
 import com.example.domain.model.FolderGroup
 import com.example.domain.model.GesturePreferencesConfig
 import com.example.domain.model.GlassThemeConfig
@@ -27,10 +31,9 @@ import com.example.domain.model.LuminaSettingsSnapshot
 import com.example.domain.model.MediaItemModel
 import com.example.domain.model.MediaSortOption
 import com.example.domain.model.MediaType
-import com.example.domain.model.MiniPlayerConfig
-import com.example.domain.model.MiniPlayerSizePreset
 import com.example.domain.model.NavBarConfig
 import com.example.domain.model.OnlineSubtitleResult
+import com.example.domain.model.PerformancePreferences
 import com.example.domain.model.PlaybackActionBarConfig
 import com.example.domain.model.PlayerPreferences
 import com.example.domain.model.PlaylistWithItems
@@ -38,10 +41,9 @@ import com.example.domain.model.SubtitleCue
 import com.example.domain.model.SubtitleOption
 import com.example.domain.model.SubtitleSourceType
 import com.example.domain.model.SubtitleStyleConfig
-import com.example.playback.CrossAppOverlayManager
+import com.example.playback.AudioEffectsController
 import com.example.playback.PlaybackController
 import com.example.playback.PlaybackUiState
-import com.example.playback.PlayerDisplayMode
 import com.example.subtitles.OnlineSubtitleSearchResult
 import com.example.ui.components.LuminaTab
 import kotlinx.coroutines.FlowPreview
@@ -136,8 +138,8 @@ class LuminaViewModel(application: Application) : AndroidViewModel(application) 
     val libraryRepo = app.libraryRepository
     val settingsRepo = app.settingsRepository
     val playback: PlaybackController = app.playbackController
+    val audioEffects: AudioEffectsController = app.audioEffectsController
     val ambientEngine: AmbientColorEngine = app.ambientColorEngine
-    val overlayManager = CrossAppOverlayManager(app)
     private val subtitleRepo = app.subtitleRepository
     private val backupManager = app.backupManager
     private val driveClient = app.googleDriveClient
@@ -199,16 +201,11 @@ class LuminaViewModel(application: Application) : AndroidViewModel(application) 
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
-    private val _hasOverlayPermission = MutableStateFlow(overlayManager.canDrawOverlays())
-    val hasOverlayPermission: StateFlow<Boolean> = _hasOverlayPermission.asStateFlow()
+    private val _confirmDeleteTarget = MutableStateFlow<MediaItemModel?>(null)
+    val confirmDeleteTarget: StateFlow<MediaItemModel?> = _confirmDeleteTarget.asStateFlow()
 
-    private val _showOverlayPermissionDialog = MutableStateFlow(false)
-    val showOverlayPermissionDialog: StateFlow<Boolean> = _showOverlayPermissionDialog.asStateFlow()
-
-    private val _showMiniPlayerQuickSettings = MutableStateFlow(false)
-    val showMiniPlayerQuickSettings: StateFlow<Boolean> = _showMiniPlayerQuickSettings.asStateFlow()
-
-    private var pendingOverlayAfterPermission = false
+    private val _pendingDeleteSender = MutableStateFlow<Pair<IntentSender, MediaItemModel>?>(null)
+    val pendingDeleteSender: StateFlow<Pair<IntentSender, MediaItemModel>?> = _pendingDeleteSender.asStateFlow()
 
     val filteredVideos: StateFlow<List<MediaItemModel>> = combine(
         allVideos,
@@ -356,9 +353,6 @@ class LuminaViewModel(application: Application) : AndroidViewModel(application) 
                     lastLoadedSubtitleMediaKey = null
                     _subtitleState.value = SubtitleUiState()
                 }
-                if (overlayManager.isShowing) {
-                    overlayManager.updateContent(playback.playerOrNull, item, pb.isPlaying)
-                }
             }
         }
 
@@ -496,6 +490,59 @@ class LuminaViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             libraryRepo.unhideAll()
             showMessage("All hidden media restored to Library.")
+        }
+    }
+
+    fun requestDeleteMedia(item: MediaItemModel) {
+        _confirmDeleteTarget.value = item
+    }
+
+    fun cancelDeleteMedia() {
+        _confirmDeleteTarget.value = null
+    }
+
+    fun confirmDeleteMedia() {
+        val target = _confirmDeleteTarget.value ?: return
+        _confirmDeleteTarget.value = null
+        viewModelScope.launch {
+            when (val res = libraryRepo.deleteMedia(target)) {
+                is MediaDeleteResult.Deleted -> {
+                    if (playbackState.value.currentItem?.mediaKey == target.mediaKey) {
+                        playback.closeMiniPlayer()
+                    }
+                    showMessage("Deleted \"${target.title}\".")
+                }
+                is MediaDeleteResult.RequiresConfirmation -> {
+                    _pendingDeleteSender.value = res.intentSender to target
+                }
+                is MediaDeleteResult.FallbackHideOnly -> {
+                    if (playbackState.value.currentItem?.mediaKey == target.mediaKey) {
+                        playback.closeMiniPlayer()
+                    }
+                    showMessage("\"${target.title}\" could not be removed from external storage and was hidden from Library.")
+                }
+                is MediaDeleteResult.Error -> {
+                    showMessage(res.message)
+                }
+            }
+        }
+    }
+
+    fun consumePendingDeleteSender() {
+        _pendingDeleteSender.value = null
+    }
+
+    fun onSystemDeleteResult(ok: Boolean, item: MediaItemModel) {
+        if (ok) {
+            viewModelScope.launch {
+                libraryRepo.onMediaDeletedConfirmed(item)
+                if (playbackState.value.currentItem?.mediaKey == item.mediaKey) {
+                    playback.closeMiniPlayer()
+                }
+                showMessage("Deleted \"${item.title}\".")
+            }
+        } else {
+            showMessage("Delete canceled.")
         }
     }
 
@@ -711,7 +758,7 @@ class LuminaViewModel(application: Application) : AndroidViewModel(application) 
     fun resetTheme() {
         viewModelScope.launch {
             settingsRepo.resetTheme()
-            showMessage("Theme reset to Midnight Glass.")
+            showMessage("Theme reset to Diablo Crimson.")
         }
     }
 
@@ -719,34 +766,14 @@ class LuminaViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch { settingsRepo.updateAmbient(config) }
     }
 
-    fun updateMiniPlayer(config: MiniPlayerConfig) {
-        viewModelScope.launch { settingsRepo.updateMiniPlayer(config) }
-    }
-
-    fun updateMiniPlayerBounds(
-        widthDp: Float? = null,
-        heightDp: Float? = null,
-        posXDp: Float? = null,
-        posYDp: Float? = null,
-        commitPresetCustom: Boolean = false
-    ) {
-        val current = settings.value.miniPlayer
-        val updated = current.copy(
-            sizePreset = if (commitPresetCustom) MiniPlayerSizePreset.CUSTOM else current.sizePreset,
-            customWidthDp = widthDp ?: current.customWidthDp,
-            customHeightDp = heightDp ?: current.customHeightDp,
-            savedPosXDp = posXDp ?: current.savedPosXDp,
-            savedPosYDp = posYDp ?: current.savedPosYDp
-        )
-        viewModelScope.launch { settingsRepo.updateMiniPlayer(updated) }
-    }
-
-    fun openMiniPlayerQuickSettings(open: Boolean) {
-        _showMiniPlayerQuickSettings.value = open
-    }
-
     fun updateNavBar(config: NavBarConfig) {
-        viewModelScope.launch { settingsRepo.updateNavBar(config) }
+        val safeKeys = config.resolvedTabKeys()
+        val safeConfig = config.copy(enabledTabs = safeKeys)
+        viewModelScope.launch { settingsRepo.updateNavBar(safeConfig) }
+        if (_selectedTab.value.routeKey !in safeKeys) {
+            val fallbackTab = LuminaTab.entries.firstOrNull { it.routeKey == safeKeys.first() } ?: LuminaTab.LIBRARY
+            _selectedTab.value = fallbackTab
+        }
     }
 
     fun updateSubtitleStyle(config: SubtitleStyleConfig) {
@@ -759,6 +786,18 @@ class LuminaViewModel(application: Application) : AndroidViewModel(application) 
 
     fun updateAudioModePrefs(config: AudioModePreferences) {
         viewModelScope.launch { settingsRepo.updateAudioModePrefs(config) }
+    }
+
+    fun updateEqualizer(config: EqualizerConfig) {
+        audioEffects.updateConfig(config)
+    }
+
+    fun updatePerformance(config: PerformancePreferences) {
+        viewModelScope.launch { settingsRepo.updatePerformance(config) }
+    }
+
+    fun updateAppIcon(variant: AppIconVariant) {
+        viewModelScope.launch { settingsRepo.updateAppIcon(variant) }
     }
 
     fun updateLibraryPrefs(config: LibraryPreferences) {
@@ -785,121 +824,6 @@ class LuminaViewModel(application: Application) : AndroidViewModel(application) 
             settingsRepo.updateOpenSubtitlesApiKey(apiKey)
             showMessage("OpenSubtitles API key saved.")
         }
-    }
-
-    // --- Cross-App Floating Overlay ---
-    fun refreshOverlayPermission() {
-        _hasOverlayPermission.value = overlayManager.canDrawOverlays()
-    }
-
-    fun setCrossAppOverlayEnabled(enabled: Boolean) {
-        if (enabled && !overlayManager.canDrawOverlays()) {
-            pendingOverlayAfterPermission = true
-            _showOverlayPermissionDialog.value = true
-            return
-        }
-        viewModelScope.launch {
-            settingsRepo.updateMiniPlayer(settings.value.miniPlayer.copy(crossAppOverlayEnabled = enabled))
-        }
-        if (!enabled) {
-            overlayManager.hideOverlay()
-        }
-    }
-
-    fun requestCrossAppFloatingOverlay() {
-        refreshOverlayPermission()
-        if (!overlayManager.canDrawOverlays()) {
-            pendingOverlayAfterPermission = true
-            _showOverlayPermissionDialog.value = true
-            return
-        }
-        val pb = playbackState.value
-        if (pb.currentItem == null) {
-            showMessage("Start playing a video or audio track first.")
-            return
-        }
-        viewModelScope.launch {
-            settingsRepo.updateMiniPlayer(settings.value.miniPlayer.copy(crossAppOverlayEnabled = true))
-        }
-        playback.minimizeToMiniPlayer()
-        showOverlayForCurrent()
-    }
-
-    fun dismissOverlayPermissionDialog(grantedNavigationStarted: Boolean) {
-        _showOverlayPermissionDialog.value = false
-        if (!grantedNavigationStarted) {
-            pendingOverlayAfterPermission = false
-        }
-    }
-
-    fun onAppResumed() {
-        val canDraw = overlayManager.canDrawOverlays()
-        _hasOverlayPermission.value = canDraw
-        if (overlayManager.isShowing) {
-            overlayManager.hideOverlay()
-        }
-        if (pendingOverlayAfterPermission) {
-            pendingOverlayAfterPermission = false
-            if (canDraw) {
-                viewModelScope.launch {
-                    settingsRepo.updateMiniPlayer(settings.value.miniPlayer.copy(crossAppOverlayEnabled = true))
-                }
-                showMessage("Floating over other apps enabled!")
-            } else {
-                viewModelScope.launch {
-                    settingsRepo.updateMiniPlayer(settings.value.miniPlayer.copy(crossAppOverlayEnabled = false))
-                }
-                showMessage("Overlay permission not granted. Using in-app mini-player.")
-            }
-        }
-    }
-
-    fun onAppBackgrounded() {
-        val pb = playbackState.value
-        val cfg = settings.value.miniPlayer
-        if (cfg.crossAppOverlayEnabled &&
-            overlayManager.canDrawOverlays() &&
-            pb.currentItem != null &&
-            pb.displayMode != PlayerDisplayMode.HIDDEN &&
-            (pb.isPlaying || pb.displayMode == PlayerDisplayMode.FULL_VIDEO || pb.displayMode == PlayerDisplayMode.MINI_PLAYER)
-        ) {
-            showOverlayForCurrent()
-        }
-    }
-
-    private fun showOverlayForCurrent() {
-        val pb = playbackState.value
-        val item = pb.currentItem ?: return
-        val cfg = settings.value.miniPlayer
-        val isAudio = pb.preferAudioModeOnExpand || pb.displayMode == PlayerDisplayMode.AUDIO_MODE || item.type == MediaType.AUDIO
-        overlayManager.showOrUpdateOverlay(
-            player = playback.playerOrNull,
-            item = item,
-            isAudioMode = isAudio,
-            isPlaying = pb.isPlaying,
-            config = cfg,
-            onTogglePlayPause = { playback.togglePlayPause() },
-            onExpandToApp = { playback.expandFromMiniPlayer() },
-            onCloseOverlay = { playback.closeMiniPlayer() },
-            onPositionChanged = { x, y ->
-                viewModelScope.launch {
-                    settingsRepo.updateMiniPlayer(
-                        settings.value.miniPlayer.copy(overlayX = x, overlayY = y)
-                    )
-                }
-            },
-            onSizeChanged = { widthDp, heightDp ->
-                viewModelScope.launch {
-                    settingsRepo.updateMiniPlayer(
-                        settings.value.miniPlayer.copy(
-                            sizePreset = MiniPlayerSizePreset.CUSTOM,
-                            customWidthDp = widthDp,
-                            customHeightDp = heightDp
-                        )
-                    )
-                }
-            }
-        )
     }
 
     // --- Backup & Restore ---
@@ -1065,7 +989,7 @@ class LuminaViewModel(application: Application) : AndroidViewModel(application) 
                         it.copy(
                             isBusy = false,
                             pendingDriveAction = null,
-                            statusMessage = "No Lumina backup found in your Google Drive."
+                            statusMessage = "No 𝑫𝒊𝒂𝒃𝒍𝒐 backup found in your Google Drive."
                         )
                     }
                     return@onSuccess

@@ -1,8 +1,12 @@
 package com.example.ui
 
+import android.app.Activity
+import android.graphics.Rect
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -16,23 +20,22 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -43,27 +46,25 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ambient.AmbientPalette
 import com.example.ambient.rememberMediaAmbientPalette
 import com.example.ambient.rememberResolvedAmbientColors
 import com.example.domain.model.MediaType
-import com.example.domain.model.MiniPlayerAnimationStyle
-import com.example.domain.model.MiniPlayerSizePreset
 import com.example.playback.PlayerDisplayMode
 import com.example.ui.audio.AudioScreen
 import com.example.ui.components.AddToPlaylistDialog
 import com.example.ui.components.FloatingGlassNavBar
-import com.example.ui.components.GlassChip
 import com.example.ui.components.GlassNavigationRail
+import com.example.ui.components.GlassPillButton
 import com.example.ui.components.LuminaTab
 import com.example.ui.components.MediaFileInfoDialog
 import com.example.ui.library.LibraryScreen
 import com.example.ui.miniplayer.AudioMiniPlayer
-import com.example.ui.miniplayer.FloatingMiniPlayer
 import com.example.ui.player.AudioModeScreen
 import com.example.ui.player.QueueBottomSheet
 import com.example.ui.player.SubtitleManagerSheet
@@ -75,10 +76,15 @@ import com.example.ui.settings.SettingsScreen
 import com.example.ui.theme.LocalGlassTokens
 import com.example.ui.theme.LuminaTheme
 import com.example.ui.videos.VideosScreen
+import kotlin.math.roundToInt
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun LuminaRootApp(viewModel: LuminaViewModel) {
+fun LuminaRootApp(
+    viewModel: LuminaViewModel,
+    isInPipMode: Boolean = false,
+    onEnterPip: () -> Unit = {},
+    onVideoBoundsChanged: (Rect) -> Unit = {}
+) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
     val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
@@ -86,12 +92,10 @@ fun LuminaRootApp(viewModel: LuminaViewModel) {
     val playlists by viewModel.playlists.collectAsStateWithLifecycle()
     val addToPlaylistTarget by viewModel.addToPlaylistTarget.collectAsStateWithLifecycle()
     val infoDialogTarget by viewModel.infoDialogTarget.collectAsStateWithLifecycle()
+    val confirmDeleteTarget by viewModel.confirmDeleteTarget.collectAsStateWithLifecycle()
+    val pendingDeleteSender by viewModel.pendingDeleteSender.collectAsStateWithLifecycle()
     val snackbarMsg by viewModel.snackbarMessage.collectAsStateWithLifecycle()
     val permissions by viewModel.permissionsState.collectAsStateWithLifecycle()
-    val showOverlayDialog by viewModel.showOverlayPermissionDialog.collectAsStateWithLifecycle()
-    val showQuickMiniSettings by viewModel.showMiniPlayerQuickSettings.collectAsStateWithLifecycle()
-    val context = LocalContext.current
-    val density = LocalDensity.current
 
     var headerAmbientPalette by remember { mutableStateOf(AmbientPalette.Default) }
     var showQueueSheet by remember { mutableStateOf(false) }
@@ -105,6 +109,21 @@ fun LuminaRootApp(viewModel: LuminaViewModel) {
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) {
         viewModel.onPermissionsResult()
+    }
+
+    val deleteSenderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        val item = pendingDeleteSender?.second
+        viewModel.consumePendingDeleteSender()
+        if (item != null) {
+            viewModel.onSystemDeleteResult(result.resultCode == Activity.RESULT_OK, item)
+        }
+    }
+
+    LaunchedEffect(pendingDeleteSender) {
+        val pending = pendingDeleteSender ?: return@LaunchedEffect
+        deleteSenderLauncher.launch(IntentSenderRequest.Builder(pending.first).build())
     }
 
     LaunchedEffect(Unit) {
@@ -132,6 +151,18 @@ fun LuminaRootApp(viewModel: LuminaViewModel) {
         viewModel.clearMessage()
     }
 
+    val enabledKeys = settings.navBar.resolvedTabKeys()
+    val effectiveTab = if (selectedTab.routeKey in enabledKeys) {
+        selectedTab
+    } else {
+        LuminaTab.entries.firstOrNull { it.routeKey == enabledKeys.first() } ?: LuminaTab.LIBRARY
+    }
+    LaunchedEffect(enabledKeys, selectedTab) {
+        if (selectedTab != effectiveTab) {
+            viewModel.selectTab(effectiveTab)
+        }
+    }
+
     val safMediaLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -151,69 +182,118 @@ fun LuminaRootApp(viewModel: LuminaViewModel) {
     )
     val effectiveBasePalette = if (playbackState.currentItem != null) activePlaybackPalette else headerAmbientPalette
 
+    val cappedAmbient = remember(settings.ambient, settings.performance.ambientIntensityCap) {
+        settings.ambient.copy(
+            intensity = settings.ambient.intensity.coerceAtMost(settings.performance.ambientIntensityCap)
+        )
+    }
+
     LuminaTheme(
         themeConfig = settings.theme,
         ambientPrimary = effectiveBasePalette.primary,
         ambientSecondary = effectiveBasePalette.secondary
     ) {
         val tokens = LocalGlassTokens.current
+
+        // Pure Picture-in-Picture rendering without app chrome
+        if (isInPipMode && playbackState.currentItem != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
+            ) {
+                VideoPlayerScreen(
+                    viewModel = viewModel,
+                    isInPipMode = true,
+                    onEnterPip = onEnterPip,
+                    onVideoBoundsChanged = onVideoBoundsChanged,
+                    onOpenQueue = {},
+                    onOpenSubtitles = {}
+                )
+            }
+            return@LuminaTheme
+        }
+
         val (navAmbientPrimary, navAmbientSecondary) = rememberResolvedAmbientColors(
             extracted = effectiveBasePalette,
-            ambientConfig = settings.ambient,
+            ambientConfig = cappedAmbient,
             themeConfig = settings.theme
         )
 
         val currentItem = playbackState.currentItem
-        val showMiniPlayer = playbackState.displayMode == PlayerDisplayMode.MINI_PLAYER &&
-            currentItem != null
         val isAudioMini = currentItem != null &&
             (playbackState.preferAudioModeOnExpand || currentItem.type == MediaType.AUDIO)
-        val audioDockExtraHeight = if (showMiniPlayer && isAudioMini) {
-            (settings.audioModePrefs.miniPlayerHeightDp + 18f).dp
-        } else 0.dp
+        val showAudioMini = playbackState.displayMode == PlayerDisplayMode.MINI_PLAYER &&
+            currentItem != null &&
+            isAudioMini &&
+            !playbackState.audioMiniBannerDismissed
+        val showRestoreMiniPill = playbackState.displayMode == PlayerDisplayMode.MINI_PLAYER &&
+            currentItem != null &&
+            isAudioMini &&
+            playbackState.audioMiniBannerDismissed
+
+        val audioDockExtraHeight = when {
+            showAudioMini -> (settings.audioModePrefs.miniPlayerHeightDp + 16f).dp
+            showRestoreMiniPill -> 48.dp
+            else -> 0.dp
+        }
+
+        val durationScale = settings.performance.animationQuality.durationScale
+        val smoothTransitions = settings.performance.smoothOpeningTransitions
+        val videoEnter = if (smoothTransitions) {
+            val animMs = (280f * durationScale).roundToInt().coerceIn(110, 340)
+            scaleIn(
+                initialScale = 0.92f,
+                animationSpec = tween(animMs, easing = FastOutSlowInEasing)
+            ) + slideInVertically(
+                initialOffsetY = { it / 8 },
+                animationSpec = tween(animMs, easing = FastOutSlowInEasing)
+            ) + fadeIn(tween(animMs))
+        } else {
+            fadeIn(tween(90))
+        }
+        val videoExit = if (smoothTransitions) {
+            val animMs = (220f * durationScale).roundToInt().coerceIn(90, 260)
+            scaleOut(
+                targetScale = 0.94f,
+                animationSpec = tween(animMs, easing = FastOutSlowInEasing)
+            ) + slideOutVertically(
+                targetOffsetY = { it / 8 },
+                animationSpec = tween(animMs, easing = FastOutSlowInEasing)
+            ) + fadeOut(tween(animMs))
+        } else {
+            fadeOut(tween(80))
+        }
+
+        val miniEnter = slideInVertically(
+            initialOffsetY = { it / 2 },
+            animationSpec = spring(dampingRatio = 0.80f, stiffness = 420f)
+        ) + fadeIn(tween((220f * durationScale).roundToInt().coerceIn(80, 260)))
+        val miniExit = slideOutVertically(targetOffsetY = { it / 2 }) +
+            fadeOut(tween((180f * durationScale).roundToInt().coerceIn(80, 220)))
 
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .background(tokens.background)
         ) {
-            val rootWidthDp = maxWidth.value
-            val rootHeightDp = maxHeight.value
             val isExpandedScreen = maxWidth >= 840.dp
-            val bottomPaddingForNav = if (isExpandedScreen) audioDockExtraHeight + 16.dp else 94.dp + audioDockExtraHeight
-            val topSafeDp = with(density) { WindowInsets.statusBars.getTop(this).toDp().value }.coerceAtLeast(8f)
-            val navBottomSafeDp = with(density) { WindowInsets.navigationBars.getBottom(this).toDp().value }
-            val bottomSafeDp = (navBottomSafeDp + if (isExpandedScreen) 12f else 90f)
-
-            val miniEnter = when (settings.miniPlayer.animationStyle) {
-                MiniPlayerAnimationStyle.SPRING_FLOAT -> slideInVertically(
-                    initialOffsetY = { it / 2 },
-                    animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f)
-                ) + fadeIn()
-                MiniPlayerAnimationStyle.SLIDE_SMOOTH -> slideInVertically(
-                    initialOffsetY = { it },
-                    animationSpec = tween(220)
-                ) + fadeIn()
-                MiniPlayerAnimationStyle.SCALE_FADE -> scaleIn(initialScale = 0.88f) + fadeIn()
-            }
-            val miniExit = when (settings.miniPlayer.animationStyle) {
-                MiniPlayerAnimationStyle.SPRING_FLOAT,
-                MiniPlayerAnimationStyle.SLIDE_SMOOTH -> slideOutVertically(targetOffsetY = { it / 2 }) + fadeOut()
-                MiniPlayerAnimationStyle.SCALE_FADE -> scaleOut(targetScale = 0.88f) + fadeOut()
-            }
+            val navBarReserve = if (isExpandedScreen) 16.dp else (settings.navBar.barHeightDp + 28f).dp
+            val bottomPaddingForNav = navBarReserve + audioDockExtraHeight
 
             Row(modifier = Modifier.fillMaxSize()) {
                 if (isExpandedScreen) {
                     GlassNavigationRail(
-                        selectedTab = selectedTab,
+                        selectedTab = effectiveTab,
                         onSelectTab = { viewModel.selectTab(it) },
+                        navConfig = settings.navBar,
                         accentColor = navAmbientPrimary,
                         modifier = Modifier.fillMaxHeight()
                     )
                 }
 
                 Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                    when (selectedTab) {
+                    when (effectiveTab) {
                         LuminaTab.LIBRARY -> LibraryScreen(
                             viewModel = viewModel,
                             onOpenSearch = { viewModel.openUniversalSearch(true) },
@@ -245,14 +325,14 @@ fun LuminaRootApp(viewModel: LuminaViewModel) {
                         )
                     }
 
-                    // Bottom Dock: Independent Audio Mini-Player cleanly above Floating Glass Nav Bar
+                    // Bottom Dock: Independent Audio Mini-Player above Floating Glass Nav Bar
                     Column(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
                     ) {
                         AnimatedVisibility(
-                            visible = showMiniPlayer && isAudioMini,
+                            visible = showAudioMini,
                             enter = miniEnter,
                             exit = miniExit
                         ) {
@@ -264,78 +344,75 @@ fun LuminaRootApp(viewModel: LuminaViewModel) {
                                         positionMs = playbackState.currentPositionMs,
                                         durationMs = playbackState.durationMs,
                                         prefs = settings.audioModePrefs,
-                                        ambientConfig = settings.ambient,
+                                        ambientConfig = cappedAmbient,
                                         ambientEngine = viewModel.ambientEngine,
                                         gesturesConfig = settings.gestures,
                                         onExpand = { viewModel.playback.expandFromMiniPlayer() },
                                         onTogglePlayPause = { viewModel.playback.togglePlayPause() },
                                         onPrevious = { viewModel.playback.previousTrack() },
                                         onNext = { viewModel.playback.nextTrack() },
-                                        onClose = { viewModel.playback.closeMiniPlayer() },
+                                        onClose = {
+                                            viewModel.playback.dismissAudioMiniPlayerBanner(
+                                                settings.audioModePrefs.miniPlayerDismissKeepsPlayback
+                                            )
+                                        },
                                         onSeekByMs = { delta -> viewModel.playback.seekBy(delta) },
-                                        onOpenQuickSettings = { viewModel.openMiniPlayerQuickSettings(true) }
+                                        onOpenQuickSettings = {
+                                            requestedSettingsDest = SettingsDestination.AUDIO_MINI_PLAYER
+                                            viewModel.selectTab(LuminaTab.SETTINGS)
+                                        }
                                     )
                                     Spacer(modifier = Modifier.height(6.dp))
                                 }
                             }
                         }
 
+                        if (showRestoreMiniPill && currentItem != null) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                GlassPillButton(
+                                    onClick = { viewModel.playback.restoreAudioMiniPlayerBanner() },
+                                    accent = true,
+                                    modifier = Modifier.testTag("restore_audio_mini_banner")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.MusicNote,
+                                        contentDescription = null,
+                                        tint = navAmbientPrimary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = if (playbackState.isPlaying) {
+                                            "Playing: ${currentItem.title}"
+                                        } else {
+                                            "Show Mini-Player: ${currentItem.title}"
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        color = tokens.textPrimary
+                                    )
+                                }
+                            }
+                        }
+
                         if (!isExpandedScreen) {
                             FloatingGlassNavBar(
-                                selectedTab = selectedTab,
+                                selectedTab = effectiveTab,
                                 onSelectTab = { viewModel.selectTab(it) },
                                 navConfig = settings.navBar,
                                 ambientPrimary = navAmbientPrimary,
                                 ambientSecondary = navAmbientSecondary,
                                 gesturesConfig = settings.gestures
                             )
-                        } else if (showMiniPlayer && isAudioMini) {
+                        } else if (showAudioMini || showRestoreMiniPill) {
                             Spacer(modifier = Modifier.height(14.dp))
                         }
                     }
-                }
-            }
-
-            // Freely Floatable, Resizable Video Mini-Player Overlay
-            if (showMiniPlayer && !isAudioMini && currentItem != null) {
-                val contentWidthDp = if (isExpandedScreen) (rootWidthDp - 96f).coerceAtLeast(240f) else rootWidthDp
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(start = if (isExpandedScreen) 96.dp else 0.dp)
-                ) {
-                    FloatingMiniPlayer(
-                        item = currentItem,
-                        player = viewModel.playback.playerOrNull,
-                        isPlaying = playbackState.isPlaying,
-                        positionMs = playbackState.currentPositionMs,
-                        durationMs = playbackState.durationMs,
-                        config = settings.miniPlayer,
-                        ambientConfig = settings.ambient,
-                        ambientEngine = viewModel.ambientEngine,
-                        gesturesConfig = settings.gestures,
-                        availableWidthDp = contentWidthDp,
-                        availableHeightDp = rootHeightDp,
-                        topSafeDp = topSafeDp,
-                        bottomSafeDp = bottomSafeDp,
-                        onExpand = { viewModel.playback.expandFromMiniPlayer() },
-                        onTogglePlayPause = { viewModel.playback.togglePlayPause() },
-                        onClose = { viewModel.playback.closeMiniPlayer() },
-                        onPrevious = { viewModel.playback.previousTrack() },
-                        onNext = { viewModel.playback.nextTrack() },
-                        onFloatOverApps = { viewModel.requestCrossAppFloatingOverlay() },
-                        onSeekByMs = { delta -> viewModel.playback.seekBy(delta) },
-                        onOpenQuickSettings = { viewModel.openMiniPlayerQuickSettings(true) },
-                        onBoundsCommit = { wDp, hDp, xDp, yDp, commitCustom ->
-                            viewModel.updateMiniPlayerBounds(
-                                widthDp = wDp,
-                                heightDp = hDp,
-                                posXDp = xDp,
-                                posYDp = yDp,
-                                commitPresetCustom = commitCustom
-                            )
-                        }
-                    )
                 }
             }
 
@@ -351,19 +428,22 @@ fun LuminaRootApp(viewModel: LuminaViewModel) {
                 )
             }
 
-            // Full Video Player Overlay
+            // Full Video Player Overlay with Smooth Opening Animation
             AnimatedVisibility(
                 visible = playbackState.displayMode == PlayerDisplayMode.FULL_VIDEO &&
                     playbackState.currentItem != null,
-                enter = slideInVertically(initialOffsetY = { it / 3 }) + fadeIn(),
-                exit = slideOutVertically(targetOffsetY = { it / 3 }) + fadeOut()
+                enter = videoEnter,
+                exit = videoExit
             ) {
                 VideoPlayerScreen(
                     viewModel = viewModel,
+                    isInPipMode = false,
+                    onEnterPip = onEnterPip,
+                    onVideoBoundsChanged = onVideoBoundsChanged,
                     onOpenQueue = { showQueueSheet = true },
                     onOpenSubtitles = { showSubtitleSheet = true },
                     onOpenActionBarSettings = {
-                        viewModel.playback.minimizeToMiniPlayer()
+                        viewModel.playback.exitVideoPlayer()
                         requestedSettingsDest = SettingsDestination.ACTION_BAR
                         viewModel.selectTab(LuminaTab.SETTINGS)
                     }
@@ -374,8 +454,8 @@ fun LuminaRootApp(viewModel: LuminaViewModel) {
             AnimatedVisibility(
                 visible = playbackState.displayMode == PlayerDisplayMode.AUDIO_MODE &&
                     playbackState.currentItem != null,
-                enter = slideInVertically(initialOffsetY = { it / 3 }) + fadeIn(),
-                exit = slideOutVertically(targetOffsetY = { it / 3 }) + fadeOut()
+                enter = videoEnter,
+                exit = videoExit
             ) {
                 AudioModeScreen(
                     viewModel = viewModel,
@@ -428,6 +508,29 @@ fun LuminaRootApp(viewModel: LuminaViewModel) {
             )
         }
 
+        confirmDeleteTarget?.let { target ->
+            AlertDialog(
+                onDismissRequest = { viewModel.cancelDeleteMedia() },
+                title = { Text("Delete Media File?") },
+                text = {
+                    Text("Permanently remove \"${target.title}\" from device storage? This action cannot be undone.")
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = { viewModel.confirmDeleteMedia() },
+                        modifier = Modifier.testTag("confirm_delete_media_button")
+                    ) {
+                        Text("Delete")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { viewModel.cancelDeleteMedia() }) {
+                        Text("Cancel")
+                    }
+                }
+            )
+        }
+
         playbackState.errorMessage?.let { err ->
             AlertDialog(
                 onDismissRequest = { viewModel.playback.clearError() },
@@ -436,105 +539,6 @@ fun LuminaRootApp(viewModel: LuminaViewModel) {
                 confirmButton = {
                     TextButton(onClick = { viewModel.playback.clearError() }) {
                         Text("OK")
-                    }
-                }
-            )
-        }
-
-        if (showQuickMiniSettings) {
-            val mp = settings.miniPlayer
-            AlertDialog(
-                onDismissRequest = { viewModel.openMiniPlayerQuickSettings(false) },
-                title = { Text("Mini-Player Quick Settings") },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("Auto-Hide Controls (${mp.resolvedAutoHideDelayMs()} ms)")
-                            Switch(
-                                checked = mp.autoHideControlsEnabled,
-                                onCheckedChange = { viewModel.updateMiniPlayer(mp.copy(autoHideControlsEnabled = it)) }
-                            )
-                        }
-                        Text("Size Preset")
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            listOf(
-                                MiniPlayerSizePreset.COMPACT,
-                                MiniPlayerSizePreset.SMALL,
-                                MiniPlayerSizePreset.MEDIUM,
-                                MiniPlayerSizePreset.LARGE
-                            ).forEach { preset ->
-                                GlassChip(
-                                    label = preset.displayName,
-                                    selected = mp.sizePreset == preset,
-                                    onClick = { viewModel.updateMiniPlayer(mp.copy(sizePreset = preset)) }
-                                )
-                            }
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("Lock Aspect Ratio")
-                            Switch(
-                                checked = mp.aspectRatioLocked,
-                                onCheckedChange = { viewModel.updateMiniPlayer(mp.copy(aspectRatioLocked = it)) }
-                            )
-                        }
-                    }
-                },
-                confirmButton = {
-                    TextButton(
-                        onClick = {
-                            viewModel.openMiniPlayerQuickSettings(false)
-                            requestedSettingsDest = SettingsDestination.MINI_PLAYER
-                            viewModel.selectTab(LuminaTab.SETTINGS)
-                        }
-                    ) {
-                        Text("Full Settings")
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { viewModel.openMiniPlayerQuickSettings(false) }) {
-                        Text("Done")
-                    }
-                }
-            )
-        }
-
-        if (showOverlayDialog) {
-            AlertDialog(
-                onDismissRequest = { viewModel.dismissOverlayPermissionDialog(grantedNavigationStarted = false) },
-                title = { Text("Allow Floating Video Overlay") },
-                text = {
-                    Text(
-                        "Lumina uses Android's \"Display over other apps\" permission to keep a draggable mini video window floating above other apps when you switch away. You can revoke this anytime in Settings."
-                    )
-                },
-                confirmButton = {
-                    TextButton(
-                        onClick = {
-                            viewModel.dismissOverlayPermissionDialog(grantedNavigationStarted = true)
-                            runCatching {
-                                context.startActivity(viewModel.overlayManager.buildOverlayPermissionIntent())
-                            }
-                        }
-                    ) {
-                        Text("Open Settings")
-                    }
-                },
-                dismissButton = {
-                    TextButton(
-                        onClick = { viewModel.dismissOverlayPermissionDialog(grantedNavigationStarted = false) }
-                    ) {
-                        Text("Not Now")
                     }
                 }
             )

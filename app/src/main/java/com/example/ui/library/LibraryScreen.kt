@@ -162,7 +162,7 @@ fun LibraryScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Lumina",
+                        text = "𝑫𝒊𝒂𝒃𝒍𝒐",
                         style = MaterialTheme.typography.headlineMedium,
                         fontWeight = FontWeight.Bold,
                         color = tokens.textPrimary
@@ -345,6 +345,7 @@ fun LibraryScreen(
                             },
                             onShowInfo = { viewModel.openInfoDialog(item) },
                             onHide = { viewModel.hideMedia(item) },
+                            onDelete = { viewModel.requestDeleteMedia(item) },
                             gesturesConfig = settings.gestures,
                             onGestureFeedback = { msg -> viewModel.showMessage(msg) }
                         )

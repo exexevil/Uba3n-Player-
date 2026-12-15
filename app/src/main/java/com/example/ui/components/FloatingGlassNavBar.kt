@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -69,6 +70,7 @@ import com.example.domain.model.GesturePreferencesConfig
 import com.example.domain.model.NavBarConfig
 import com.example.domain.model.NavBarStyle
 import com.example.domain.model.NavIndicatorStyle
+import com.example.domain.model.NavTabIconStyle
 import com.example.gestures.effectiveSwipeDistancePx
 import com.example.ui.theme.LocalGlassTokens
 import kotlin.math.abs
@@ -83,7 +85,11 @@ enum class LuminaTab(
     VIDEOS("videos", "Videos", Icons.Filled.PlayCircle, Icons.Outlined.PlayCircle),
     AUDIO("audio", "Audio", Icons.Filled.MusicNote, Icons.Outlined.MusicNote),
     PLAYLISTS("playlists", "Playlists", Icons.AutoMirrored.Filled.QueueMusic, Icons.AutoMirrored.Outlined.QueueMusic),
-    SETTINGS("settings", "Settings", Icons.Filled.Settings, Icons.Outlined.Settings)
+    SETTINGS("settings", "Settings", Icons.Filled.Settings, Icons.Outlined.Settings);
+
+    companion object {
+        fun fromRouteKey(key: String): LuminaTab? = entries.firstOrNull { it.routeKey == key }
+    }
 }
 
 @Composable
@@ -98,6 +104,12 @@ fun FloatingGlassNavBar(
 ) {
     val tokens = LocalGlassTokens.current
     val density = LocalDensity.current
+
+    val visibleTabs = remember(navConfig.enabledTabs) {
+        navConfig.resolvedTabKeys().mapNotNull { LuminaTab.fromRouteKey(it) }
+            .ifEmpty { listOf(LuminaTab.LIBRARY) }
+    }
+
     val horizontalPad = when (navConfig.style) {
         NavBarStyle.FLOATING_PILL -> 14.dp
         NavBarStyle.DOCKED_GLASS -> 0.dp
@@ -112,7 +124,7 @@ fun FloatingGlassNavBar(
     }
 
     val baseBg = Color(navConfig.backgroundArgb)
-    val fillAlpha = (1f - navConfig.glassTransparency * 1.15f).coerceIn(0.45f, 0.90f)
+    val fillAlpha = (1f - navConfig.glassTransparency * 1.15f).coerceIn(0.45f, 0.92f)
     val surfaceColor = if (tokens.isLight) {
         Color.White.copy(alpha = (0.72f + navConfig.glassTransparency * 0.4f).coerceIn(0.55f, 0.94f))
     } else {
@@ -131,6 +143,9 @@ fun FloatingGlassNavBar(
         Brush.horizontalGradient(listOf(tokens.borderGlass, tokens.borderGlass))
     }
 
+    val targetBarHeight = navConfig.barHeightDp.coerceIn(52f, 84f).dp
+    val itemSpacing = navConfig.itemSpacingDp.coerceIn(0f, 16f).dp
+
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -142,11 +157,14 @@ fun FloatingGlassNavBar(
             modifier = Modifier
                 .widthIn(max = 560.dp)
                 .fillMaxWidth()
+                .heightIn(min = targetBarHeight)
                 .shadow(16.dp, shape, clip = false)
                 .clip(shape)
-                .pointerInput(selectedTab, gesturesConfig) {
+                .pointerInput(selectedTab, visibleTabs, gesturesConfig) {
                     val rule = gesturesConfig.ruleFor(GestureId.NAV_BAR_SWIPE_TABS)
-                    if (gesturesConfig.masterEnabled && rule.enabled && rule.action == GestureAction.SWITCH_NEXT_TAB) {
+                    if (gesturesConfig.masterEnabled && rule.enabled &&
+                        rule.action == GestureAction.SWITCH_NEXT_TAB && visibleTabs.size > 1
+                    ) {
                         var totalDx = 0f
                         detectHorizontalDragGestures(
                             onDragStart = { totalDx = 0f },
@@ -156,21 +174,19 @@ fun FloatingGlassNavBar(
                             },
                             onDragEnd = {
                                 if (abs(totalDx) >= rule.effectiveSwipeDistancePx(density.density)) {
-                                    val tabs = LuminaTab.entries
-                                    val idx = tabs.indexOf(selectedTab)
+                                    val idx = visibleTabs.indexOf(selectedTab).coerceAtLeast(0)
                                     val nextIdx = if (totalDx < 0f) {
-                                        (idx + 1) % tabs.size
+                                        (idx + 1) % visibleTabs.size
                                     } else {
-                                        (idx - 1 + tabs.size) % tabs.size
+                                        (idx - 1 + visibleTabs.size) % visibleTabs.size
                                     }
-                                    onSelectTab(tabs[nextIdx])
+                                    onSelectTab(visibleTabs[nextIdx])
                                 }
                             }
                         )
                     }
                 }
         ) {
-            // Subtle frosted ambient sheen behind the bar
             val blurMod = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && navConfig.blurIntensity > 4f) {
                 Modifier.blur((navConfig.blurIntensity * 0.4f).coerceIn(0f, 18f).dp)
             } else {
@@ -199,12 +215,13 @@ fun FloatingGlassNavBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = targetBarHeight)
                     .border(1.dp, borderBrush, shape)
-                    .padding(horizontal = 8.dp, vertical = if (navConfig.style == NavBarStyle.COMPACT_CAPSULE) 6.dp else 8.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
+                    .padding(horizontal = 8.dp, vertical = if (navConfig.style == NavBarStyle.COMPACT_CAPSULE) 4.dp else 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(itemSpacing, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                LuminaTab.entries.forEach { tab ->
+                visibleTabs.forEach { tab ->
                     val isSelected = tab == selectedTab
                     NavBarTabItem(
                         tab = tab,
@@ -230,28 +247,38 @@ private fun NavBarTabItem(
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalGlassTokens.current
+    val iconStyle = navConfig.iconStyleFor(tab.routeKey)
     val tint by animateColorAsState(
         targetValue = if (selected) accentColor else tokens.textSecondary,
         label = "navTint"
     )
+    val extraBoldBoost = if (selected && iconStyle == NavTabIconStyle.BOLD) 3.5f else 0f
     val iconSize by animateDpAsState(
-        targetValue = (navConfig.iconSizeDp + if (selected) 2f else 0f).dp,
+        targetValue = (navConfig.iconSizeDp + (if (selected) 2f else 0f) + extraBoldBoost).dp,
         animationSpec = spring(stiffness = 500f),
         label = "navIconSize"
     )
     val interactionSource = remember { MutableInteractionSource() }
-    val showLabel = navConfig.style != NavBarStyle.COMPACT_CAPSULE
+    val showLabel = navConfig.showLabels && navConfig.style != NavBarStyle.COMPACT_CAPSULE
+
+    val iconVector = when (iconStyle) {
+        NavTabIconStyle.FILLED -> tab.selectedIcon
+        NavTabIconStyle.OUTLINED -> tab.unselectedIcon
+        NavTabIconStyle.DEFAULT, NavTabIconStyle.BOLD, NavTabIconStyle.GLOW ->
+            if (selected) tab.selectedIcon else tab.unselectedIcon
+    }
 
     val pillBg = when {
         !selected -> Color.Transparent
+        iconStyle == NavTabIconStyle.GLOW -> accentColor.copy(alpha = 0.28f)
         navConfig.indicatorStyle == NavIndicatorStyle.GLOW_PILL -> accentColor.copy(alpha = 0.22f)
         navConfig.indicatorStyle == NavIndicatorStyle.GLASS_CAPSULE -> Color.White.copy(alpha = 0.14f)
         else -> Color.Transparent
     }
-    val pillBorder = if (selected && navConfig.indicatorStyle == NavIndicatorStyle.BORDER_RING) {
-        accentColor.copy(alpha = 0.75f)
-    } else {
-        Color.Transparent
+    val pillBorder = when {
+        selected && navConfig.indicatorStyle == NavIndicatorStyle.BORDER_RING -> accentColor.copy(alpha = 0.78f)
+        selected && iconStyle == NavTabIconStyle.GLOW -> accentColor.copy(alpha = 0.55f)
+        else -> Color.Transparent
     }
 
     Column(
@@ -264,7 +291,7 @@ private fun NavBarTabItem(
                 indication = ripple(bounded = true, color = accentColor),
                 onClick = onClick
             )
-            .padding(vertical = 4.dp),
+            .padding(vertical = 3.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
@@ -273,11 +300,11 @@ private fun NavBarTabItem(
                 .clip(RoundedCornerShape(100.dp))
                 .background(pillBg)
                 .border(1.dp, pillBorder, RoundedCornerShape(100.dp))
-                .padding(horizontal = 14.dp, vertical = 5.dp),
+                .padding(horizontal = 12.dp, vertical = 4.dp),
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                imageVector = iconVector,
                 contentDescription = tab.label,
                 tint = tint,
                 modifier = Modifier.size(iconSize)
@@ -320,9 +347,14 @@ fun GlassNavigationRail(
     selectedTab: LuminaTab,
     onSelectTab: (LuminaTab) -> Unit,
     accentColor: Color,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    navConfig: NavBarConfig = NavBarConfig()
 ) {
     val tokens = LocalGlassTokens.current
+    val visibleTabs = remember(navConfig.enabledTabs) {
+        navConfig.resolvedTabKeys().mapNotNull { LuminaTab.fromRouteKey(it) }
+            .ifEmpty { listOf(LuminaTab.LIBRARY) }
+    }
     NavigationRail(
         modifier = modifier
             .padding(vertical = 12.dp, horizontal = 8.dp)
@@ -331,18 +363,27 @@ fun GlassNavigationRail(
         containerColor = tokens.surfaceGlassStrong
     ) {
         Spacer(modifier = Modifier.height(12.dp))
-        LuminaTab.entries.forEach { tab ->
+        visibleTabs.forEach { tab ->
             val selected = tab == selectedTab
+            val iconStyle = navConfig.iconStyleFor(tab.routeKey)
+            val icon = when (iconStyle) {
+                NavTabIconStyle.FILLED -> tab.selectedIcon
+                NavTabIconStyle.OUTLINED -> tab.unselectedIcon
+                else -> if (selected) tab.selectedIcon else tab.unselectedIcon
+            }
             NavigationRailItem(
                 selected = selected,
                 onClick = { onSelectTab(tab) },
                 icon = {
                     Icon(
-                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                        contentDescription = tab.label
+                        imageVector = icon,
+                        contentDescription = tab.label,
+                        tint = if (selected) accentColor else tokens.textSecondary
                     )
                 },
-                label = { Text(tab.label, maxLines = 1) },
+                label = if (navConfig.showLabels) {
+                    { Text(tab.label, maxLines = 1) }
+                } else null,
                 modifier = Modifier.testTag("nav_rail_${tab.routeKey}")
             )
         }

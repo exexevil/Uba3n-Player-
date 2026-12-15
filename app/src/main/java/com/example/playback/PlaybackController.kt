@@ -78,6 +78,7 @@ data class PlaybackUiState(
     val audioTracks: List<AudioTrackOption> = emptyList(),
     val embeddedSubtitles: List<SubtitleOption> = emptyList(),
     val selectedEmbeddedSubtitleId: String? = null,
+    val audioMiniBannerDismissed: Boolean = false,
     val errorMessage: String? = null
 )
 
@@ -242,6 +243,7 @@ class PlaybackController(
                 shuffleEnabled = smartShuffle,
                 displayMode = if (openAsAudioMode) PlayerDisplayMode.AUDIO_MODE else PlayerDisplayMode.FULL_VIDEO,
                 preferAudioModeOnExpand = openAsAudioMode,
+                audioMiniBannerDismissed = false,
                 isControlsLocked = false,
                 isFullscreen = false,
                 orientationMode = initialOrientation,
@@ -531,6 +533,7 @@ class PlaybackController(
             it.copy(
                 displayMode = PlayerDisplayMode.AUDIO_MODE,
                 preferAudioModeOnExpand = true,
+                audioMiniBannerDismissed = false,
                 isFullscreen = false
             )
         }
@@ -541,20 +544,43 @@ class PlaybackController(
         _state.update {
             it.copy(
                 displayMode = PlayerDisplayMode.FULL_VIDEO,
-                preferAudioModeOnExpand = false
+                preferAudioModeOnExpand = false,
+                audioMiniBannerDismissed = false
             )
         }
     }
 
     fun minimizeToMiniPlayer() {
-        if (_state.value.currentItem == null) return
-        val wasAudio = _state.value.displayMode == PlayerDisplayMode.AUDIO_MODE
+        val current = _state.value.currentItem ?: return
+        val wasAudio = _state.value.displayMode == PlayerDisplayMode.AUDIO_MODE || current.type == MediaType.AUDIO
+        if (wasAudio) {
+            _state.update {
+                it.copy(
+                    displayMode = PlayerDisplayMode.MINI_PLAYER,
+                    preferAudioModeOnExpand = true,
+                    audioMiniBannerDismissed = false,
+                    isFullscreen = false,
+                    isControlsLocked = false
+                )
+            }
+        } else {
+            exitVideoPlayer()
+        }
+    }
+
+    fun exitVideoPlayer(pausePlayback: Boolean = true) {
+        if (pausePlayback) {
+            persistCurrentPositionNow()
+            withController { mc ->
+                if (mc.isPlaying) mc.pause()
+            }
+        }
         _state.update {
             it.copy(
-                displayMode = PlayerDisplayMode.MINI_PLAYER,
-                preferAudioModeOnExpand = wasAudio || it.currentItem?.type == MediaType.AUDIO,
+                displayMode = PlayerDisplayMode.HIDDEN,
                 isFullscreen = false,
-                isControlsLocked = false
+                isControlsLocked = false,
+                orientationMode = PlayerOrientationMode.PORTRAIT
             )
         }
     }
@@ -564,8 +590,35 @@ class PlaybackController(
         val openAudio = _state.value.preferAudioModeOnExpand || current.type == MediaType.AUDIO
         _state.update {
             it.copy(
-                displayMode = if (openAudio) PlayerDisplayMode.AUDIO_MODE else PlayerDisplayMode.FULL_VIDEO
+                displayMode = if (openAudio) PlayerDisplayMode.AUDIO_MODE else PlayerDisplayMode.FULL_VIDEO,
+                audioMiniBannerDismissed = false
             )
+        }
+    }
+
+    fun dismissAudioMiniPlayerBanner(keepPlaying: Boolean) {
+        if (keepPlaying) {
+            _state.update {
+                it.copy(
+                    displayMode = PlayerDisplayMode.MINI_PLAYER,
+                    preferAudioModeOnExpand = true,
+                    audioMiniBannerDismissed = true
+                )
+            }
+        } else {
+            clearQueue()
+        }
+    }
+
+    fun restoreAudioMiniPlayerBanner() {
+        val current = _state.value.currentItem ?: return
+        if (current.type == MediaType.AUDIO || _state.value.preferAudioModeOnExpand) {
+            _state.update {
+                it.copy(
+                    displayMode = PlayerDisplayMode.MINI_PLAYER,
+                    audioMiniBannerDismissed = false
+                )
+            }
         }
     }
 
@@ -887,7 +940,7 @@ class PlaybackController(
         val metadata = MediaMetadata.Builder()
             .setTitle(item.title)
             .setArtist(item.artist.ifBlank { item.folderName })
-            .setAlbumTitle(item.album.ifBlank { "Lumina Media" })
+            .setAlbumTitle(item.album.ifBlank { "Diablo Media" })
             .setArtworkUri(artworkUri)
             .build()
         return MediaItem.Builder()

@@ -102,7 +102,7 @@ fun BackupRestoreScreen(
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("What Is Backed Up", style = MaterialTheme.typography.titleMedium, color = tokens.textPrimary)
                 Text(
-                    "Backups include themes, custom themes, ambient lighting, mini-player, navigation bar, player & subtitle preferences, playlists, and playback metadata (format v1). Local video and audio files remain in their original device storage.",
+                    "Backups include themes, custom themes, ambient lighting, equalizer, audio mini-player, navigation bar, PiP, player & subtitle preferences, playlists, and playback metadata (format v1). Local video and audio files remain in their original device storage.",
                     style = MaterialTheme.typography.bodySmall,
                     color = tokens.textSecondary
                 )
@@ -149,7 +149,7 @@ fun BackupRestoreScreen(
                     }
                     OutlinedButton(
                         onClick = {
-                            val name = "lumina_backup_${SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())}.json"
+                            val name = "diablo_backup_${SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())}.json"
                             safExportLauncher.launch(name)
                         },
                         modifier = Modifier

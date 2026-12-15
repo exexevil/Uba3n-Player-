@@ -84,6 +84,7 @@ import com.example.ambient.ambientCardGlow
 import com.example.ambient.rememberMediaAmbientPalette
 import com.example.ambient.rememberResolvedAmbientColors
 import com.example.domain.model.AmbientLightingConfig
+import com.example.domain.model.AudioMiniPlayerPreset
 import com.example.domain.model.AudioModePreferences
 import com.example.domain.model.GestureAction
 import com.example.domain.model.GestureId
@@ -122,14 +123,17 @@ fun AudioMiniPlayer(
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
     val extracted = rememberMediaAmbientPalette(item, ambientEngine, tokens.config)
-    val (glowPrimary, glowSecondary) = rememberResolvedAmbientColors(extracted, ambientConfig, tokens.config)
+    val (dynamicPrimary, dynamicSecondary) = rememberResolvedAmbientColors(extracted, ambientConfig, tokens.config)
+
+    val customAccent = Color(prefs.miniPlayerCustomAccentArgb)
+    val glowPrimary = if (prefs.miniPlayerUseDynamicColors) dynamicPrimary else customAccent
+    val glowSecondary = if (prefs.miniPlayerUseDynamicColors) dynamicSecondary else tokens.secondaryAccent
 
     val progress by animateFloatAsState(
         targetValue = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f,
         label = "audioMiniProgress"
     )
 
-    // Independent 1300ms auto-hide controls state
     var controlsVisible by remember { mutableStateOf(true) }
     var interactionNonce by remember { mutableIntStateOf(0) }
 
@@ -159,14 +163,22 @@ fun AudioMiniPlayer(
         label = "audioDiscAngle"
     )
 
-    val corner = prefs.miniPlayerCornerRadiusDp.coerceIn(12f, 36f).dp
-    val shape = RoundedCornerShape(corner)
+    val baseCorner = when (prefs.miniPlayerPreset) {
+        AudioMiniPlayerPreset.ROUNDED_PILL -> prefs.miniPlayerCornerRadiusDp.coerceAtLeast(32f)
+        AudioMiniPlayerPreset.MINIMAL_BAR -> prefs.miniPlayerCornerRadiusDp.coerceAtMost(18f)
+        else -> prefs.miniPlayerCornerRadiusDp
+    }.coerceIn(10f, 38f).dp
+    val shape = RoundedCornerShape(baseCorner)
     val baseHeight = if (prefs.miniPlayerCompactLayout) {
         prefs.miniPlayerHeightDp.coerceIn(56f, 76f)
     } else {
-        prefs.miniPlayerHeightDp.coerceIn(64f, 96f)
+        prefs.miniPlayerHeightDp.coerceIn(60f, 98f)
     }.dp
-    val ambientOn = ambientConfig.enabled && prefs.miniPlayerAccentBorder
+    val ambientOn = ambientConfig.enabled && (
+        prefs.miniPlayerAccentBorder ||
+            prefs.miniPlayerPreset == AudioMiniPlayerPreset.ARTWORK_AMBIENT ||
+            prefs.miniPlayerPreset == AudioMiniPlayerPreset.PREMIUM_GLASS
+        )
     val glowMult = prefs.miniPlayerGlowIntensity.coerceIn(0f, 1.4f)
 
     val containerAlignment = when (prefs.miniPlayerPosition) {
@@ -188,7 +200,12 @@ fun AudioMiniPlayer(
     val baseFill = if (tokens.isLight) {
         Color.White.copy(alpha = (0.78f + prefs.miniPlayerTransparency * 0.30f).coerceIn(0.62f, 0.95f))
     } else {
-        Color(0xFF11152B).copy(alpha = (1f - prefs.miniPlayerTransparency * 1.15f).coerceIn(0.46f, 0.92f))
+        val tone = when (prefs.miniPlayerPreset) {
+            AudioMiniPlayerPreset.DARK_GLASS, AudioMiniPlayerPreset.MINIMAL_BAR -> Color(0xFF0B0B11)
+            AudioMiniPlayerPreset.ARTWORK_AMBIENT -> Color(0xFF14111D)
+            else -> Color(0xFF101018)
+        }
+        tone.copy(alpha = (1f - prefs.miniPlayerTransparency * 1.15f).coerceIn(0.46f, 0.94f))
     }
 
     val latestGestures by rememberUpdatedState(gesturesConfig)
@@ -200,7 +217,9 @@ fun AudioMiniPlayer(
             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         }
         when (action) {
-            GestureAction.EXPAND_MAIN_PLAYER, GestureAction.EXPAND_FULLSCREEN, GestureAction.TOGGLE_AUDIO_MODE -> onExpand()
+            GestureAction.EXPAND_MAIN_PLAYER, GestureAction.EXPAND_FULLSCREEN, GestureAction.TOGGLE_AUDIO_MODE -> {
+                if (latestPrefs.miniPlayerTapToExpand) onExpand() else registerInteraction(reveal = true)
+            }
             GestureAction.PLAY_PAUSE -> {
                 registerInteraction()
                 onTogglePlayPause()
@@ -239,6 +258,7 @@ fun AudioMiniPlayer(
     }
 
     val fadeAnimMs = prefs.miniPlayerFadeAnimationDurationMs.coerceIn(80, 600)
+    val itemGap = prefs.miniPlayerItemSpacingDp.coerceIn(2f, 18f).dp
 
     Box(
         modifier = modifier
@@ -257,9 +277,9 @@ fun AudioMiniPlayer(
                     secondaryColor = glowSecondary,
                     enabled = ambientOn,
                     intensity = (ambientConfig.intensity * glowMult).coerceIn(0f, 1.4f),
-                    cornerRadius = corner
+                    cornerRadius = baseCorner
                 )
-                .shadow(16.dp, shape, clip = false)
+                .shadow(14.dp, shape, clip = false)
                 .clip(shape)
                 .pointerInput(Unit) {
                     detectTapGestures(
@@ -270,8 +290,10 @@ fun AudioMiniPlayer(
                                 val rule = latestGestures.ruleFor(GestureId.MINI_AUDIO_SINGLE_TAP)
                                 if (latestGestures.masterEnabled && rule.enabled) {
                                     performAudioAction(rule.action, rule)
-                                } else {
+                                } else if (latestPrefs.miniPlayerTapToExpand) {
                                     onExpand()
+                                } else {
+                                    onTogglePlayPause()
                                 }
                             }
                         },
@@ -338,29 +360,37 @@ fun AudioMiniPlayer(
                     .matchParentSize()
                     .then(blurMod)
                     .background(baseFill)
-                    .background(
-                        Brush.horizontalGradient(
-                            listOf(
-                                glowPrimary.copy(alpha = (if (ambientOn) 0.24f else 0.08f) * glowMult.coerceIn(0.4f, 1.2f)),
-                                Color.Transparent,
-                                glowSecondary.copy(alpha = (if (ambientOn) 0.20f else 0.08f) * glowMult.coerceIn(0.4f, 1.2f))
+                    .then(
+                        if (prefs.miniPlayerUseGradient) {
+                            Modifier.background(
+                                Brush.horizontalGradient(
+                                    listOf(
+                                        glowPrimary.copy(alpha = (if (ambientOn) 0.26f else 0.12f) * glowMult.coerceIn(0.4f, 1.2f)),
+                                        Color.Transparent,
+                                        glowSecondary.copy(alpha = (if (ambientOn) 0.22f else 0.10f) * glowMult.coerceIn(0.4f, 1.2f))
+                                    )
+                                )
                             )
-                        )
+                        } else Modifier
                     )
             )
 
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .border(
-                        width = prefs.miniPlayerBorderThicknessDp.coerceIn(0.5f, 3f).dp,
-                        brush = Brush.horizontalGradient(
-                            listOf(
-                                (if (ambientOn) glowPrimary else Color(prefs.miniPlayerBorderColorArgb)).copy(alpha = 0.65f),
-                                (if (ambientOn) glowSecondary else Color(prefs.miniPlayerBorderColorArgb)).copy(alpha = 0.45f)
+                    .then(
+                        if (prefs.miniPlayerAccentBorder || prefs.miniPlayerBorderThicknessDp > 0.2f) {
+                            Modifier.border(
+                                width = prefs.miniPlayerBorderThicknessDp.coerceIn(0.5f, 3f).dp,
+                                brush = Brush.horizontalGradient(
+                                    listOf(
+                                        (if (ambientOn) glowPrimary else Color(prefs.miniPlayerBorderColorArgb)).copy(alpha = 0.65f),
+                                        (if (ambientOn) glowSecondary else Color(prefs.miniPlayerBorderColorArgb)).copy(alpha = 0.45f)
+                                    )
+                                ),
+                                shape = shape
                             )
-                        ),
-                        shape = shape
+                        } else Modifier
                     )
             ) {
                 Row(
@@ -371,7 +401,7 @@ fun AudioMiniPlayer(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (prefs.miniPlayerShowArtwork) {
-                        val artSize = (baseHeight - 16.dp).coerceIn(38.dp, 58.dp)
+                        val artSize = prefs.miniPlayerArtworkSizeDp.coerceIn(32f, (baseHeight.value - 10f).coerceAtLeast(36f)).dp
                         val artShape = if (prefs.miniPlayerSpinArtwork) CircleShape else RoundedCornerShape(12.dp)
                         val data = remember(item.contentUri, item.albumId) {
                             if (item.type == MediaType.AUDIO && item.albumId > 0L) {
@@ -421,41 +451,49 @@ fun AudioMiniPlayer(
                                     modifier = Modifier
                                         .size(10.dp)
                                         .clip(CircleShape)
-                                        .background(Color(0xFF0A0F1F))
+                                        .background(Color(0xFF0A0A10))
                                         .border(1.dp, glowPrimary.copy(alpha = 0.8f), CircleShape)
                                 )
                             }
                         }
-                        Spacer(modifier = Modifier.width(10.dp))
+                        Spacer(modifier = Modifier.width(itemGap))
                     }
 
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = item.title,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = tokens.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.GraphicEq,
-                                contentDescription = null,
-                                tint = glowPrimary,
-                                modifier = Modifier.size(13.dp)
-                            )
-                            Text(
-                                text = item.artist.ifBlank { item.album.ifBlank { "Audio Mode" } },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = tokens.textSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                    if (prefs.miniPlayerShowTitle || prefs.miniPlayerShowArtist) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            if (prefs.miniPlayerShowTitle) {
+                                Text(
+                                    text = item.title,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = tokens.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (prefs.miniPlayerShowArtist) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.GraphicEq,
+                                        contentDescription = null,
+                                        tint = glowPrimary,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = item.artist.ifBlank { item.album.ifBlank { "Audio Mode" } },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = tokens.textSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
                         }
+                    } else {
+                        Spacer(modifier = Modifier.weight(1f))
                     }
 
                     AnimatedVisibility(
@@ -465,7 +503,7 @@ fun AudioMiniPlayer(
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            horizontalArrangement = Arrangement.spacedBy((itemGap.value * 0.35f).coerceIn(1f, 6f).dp)
                         ) {
                             if (prefs.miniPlayerShowNextPrev) {
                                 AudioMiniButton(
@@ -480,26 +518,28 @@ fun AudioMiniPlayer(
                                     testTag = "audio_mini_prev"
                                 )
                             }
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        Brush.linearGradient(listOf(glowPrimary, glowSecondary))
+                            if (prefs.miniPlayerShowPlayPause) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            Brush.linearGradient(listOf(glowPrimary, glowSecondary))
+                                        )
+                                        .clickable {
+                                            registerInteraction()
+                                            onTogglePlayPause()
+                                        }
+                                        .testTag("audio_mini_play_pause"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                        contentDescription = if (isPlaying) "Pause" else "Play",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(21.dp)
                                     )
-                                    .clickable {
-                                        registerInteraction()
-                                        onTogglePlayPause()
-                                    }
-                                    .testTag("audio_mini_play_pause"),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                    contentDescription = if (isPlaying) "Pause" else "Play",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(21.dp)
-                                )
+                                }
                             }
                             if (prefs.miniPlayerShowNextPrev) {
                                 AudioMiniButton(
@@ -514,7 +554,7 @@ fun AudioMiniPlayer(
                                     testTag = "audio_mini_next"
                                 )
                             }
-                            if (!prefs.miniPlayerCompactLayout) {
+                            if (!prefs.miniPlayerCompactLayout && prefs.miniPlayerShowExpand) {
                                 AudioMiniButton(
                                     icon = Icons.Rounded.KeyboardArrowUp,
                                     contentDescription = "Open Audio Mode",
@@ -524,14 +564,16 @@ fun AudioMiniPlayer(
                                     testTag = "audio_mini_expand"
                                 )
                             }
-                            AudioMiniButton(
-                                icon = Icons.Rounded.Close,
-                                contentDescription = "Close audio mini-player",
-                                tint = tokens.textSecondary,
-                                size = 34.dp,
-                                onClick = onClose,
-                                testTag = "audio_mini_close"
-                            )
+                            if (prefs.miniPlayerShowClose) {
+                                AudioMiniButton(
+                                    icon = Icons.Rounded.Close,
+                                    contentDescription = "Dismiss audio mini-player",
+                                    tint = tokens.textSecondary,
+                                    size = 34.dp,
+                                    onClick = onClose,
+                                    testTag = "audio_mini_close"
+                                )
+                            }
                         }
                     }
                 }

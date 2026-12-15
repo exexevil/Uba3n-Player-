@@ -1,9 +1,11 @@
 package com.example.data.mediastore
 
 import android.Manifest
+import android.app.RecoverableSecurityException
 import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.Context
+import android.content.IntentSender
 import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.media.MediaMetadataRetriever
@@ -11,6 +13,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import androidx.core.content.ContextCompat
@@ -22,6 +25,13 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.withContext
 import java.io.File
+
+sealed class MediaDeleteResult {
+    data object Deleted : MediaDeleteResult()
+    data class RequiresConfirmation(val intentSender: IntentSender, val item: MediaItemModel) : MediaDeleteResult()
+    data object FallbackHideOnly : MediaDeleteResult()
+    data class Error(val message: String) : MediaDeleteResult()
+}
 
 data class MediaPermissionsState(
     val hasVideoPermission: Boolean,
@@ -325,6 +335,40 @@ class MediaStoreRepository(private val context: Context) {
             val uri = Uri.parse(uriString)
             context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { true } ?: false
         }.getOrDefault(false)
+    }
+
+    suspend fun deleteMediaItem(item: MediaItemModel): MediaDeleteResult = withContext(Dispatchers.IO) {
+        val uri = runCatching { Uri.parse(item.contentUri) }.getOrNull()
+            ?: return@withContext MediaDeleteResult.Error("Invalid media URI.")
+
+        if (item.mediaKey.startsWith("saf:")) {
+            val deleted = runCatching {
+                DocumentsContract.deleteDocument(context.contentResolver, uri)
+            }.getOrDefault(false)
+            return@withContext if (deleted) MediaDeleteResult.Deleted else MediaDeleteResult.FallbackHideOnly
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            return@withContext runCatching {
+                val pending = MediaStore.createDeleteRequest(context.contentResolver, listOf(uri))
+                MediaDeleteResult.RequiresConfirmation(pending.intentSender, item)
+            }.getOrElse {
+                MediaDeleteResult.FallbackHideOnly
+            }
+        }
+
+        return@withContext try {
+            val rows = context.contentResolver.delete(uri, null, null)
+            if (rows > 0) MediaDeleteResult.Deleted else MediaDeleteResult.FallbackHideOnly
+        } catch (sec: SecurityException) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && sec is RecoverableSecurityException) {
+                MediaDeleteResult.RequiresConfirmation(sec.userAction.actionIntent.intentSender, item)
+            } else {
+                MediaDeleteResult.FallbackHideOnly
+            }
+        } catch (t: Throwable) {
+            MediaDeleteResult.Error(t.localizedMessage ?: "Failed to delete file.")
+        }
     }
 
     private fun extractFolderPath(rawPath: String?, bucket: String?): String {

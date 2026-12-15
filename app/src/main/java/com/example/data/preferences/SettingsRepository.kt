@@ -7,15 +7,17 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.domain.model.AmbientLightingConfig
+import com.example.domain.model.AppIconVariant
 import com.example.domain.model.AudioModePreferences
+import com.example.domain.model.EqualizerConfig
 import com.example.domain.model.GesturePreferencesConfig
 import com.example.domain.model.GlassThemeConfig
 import com.example.domain.model.GlassThemePreset
 import com.example.domain.model.LastWatchedMediaSnapshot
 import com.example.domain.model.LibraryPreferences
 import com.example.domain.model.LuminaSettingsSnapshot
-import com.example.domain.model.MiniPlayerConfig
 import com.example.domain.model.NavBarConfig
+import com.example.domain.model.PerformancePreferences
 import com.example.domain.model.PlaybackActionBarConfig
 import com.example.domain.model.PlayerPreferences
 import com.example.domain.model.SubtitleStyleConfig
@@ -36,11 +38,13 @@ class SettingsRepository(private val context: Context) {
     private object Keys {
         val THEME = stringPreferencesKey("theme_json")
         val AMBIENT = stringPreferencesKey("ambient_json")
-        val MINI_PLAYER = stringPreferencesKey("mini_player_json")
         val NAV_BAR = stringPreferencesKey("nav_bar_json")
         val SUBTITLE_STYLE = stringPreferencesKey("subtitle_style_json")
         val PLAYER_PREFS = stringPreferencesKey("player_prefs_json")
         val AUDIO_MODE_PREFS = stringPreferencesKey("audio_mode_prefs_json")
+        val EQUALIZER = stringPreferencesKey("equalizer_json")
+        val PERFORMANCE = stringPreferencesKey("performance_json")
+        val APP_ICON = stringPreferencesKey("app_icon_variant")
         val LIBRARY_PREFS = stringPreferencesKey("library_prefs_json")
         val ACTION_BAR = stringPreferencesKey("action_bar_json")
         val GESTURES = stringPreferencesKey("gestures_json")
@@ -53,11 +57,13 @@ class SettingsRepository(private val context: Context) {
         LuminaSettingsSnapshot(
             theme = decodeOrDefault(prefs[Keys.THEME], GlassThemeConfig()),
             ambient = decodeOrDefault(prefs[Keys.AMBIENT], AmbientLightingConfig()),
-            miniPlayer = decodeOrDefault(prefs[Keys.MINI_PLAYER], MiniPlayerConfig()),
             navBar = decodeOrDefault(prefs[Keys.NAV_BAR], NavBarConfig()),
             subtitleStyle = decodeOrDefault(prefs[Keys.SUBTITLE_STYLE], SubtitleStyleConfig()),
             playerPrefs = decodeOrDefault(prefs[Keys.PLAYER_PREFS], PlayerPreferences()),
             audioModePrefs = decodeOrDefault(prefs[Keys.AUDIO_MODE_PREFS], AudioModePreferences()),
+            equalizer = decodeOrDefault(prefs[Keys.EQUALIZER], EqualizerConfig()),
+            performance = decodeOrDefault(prefs[Keys.PERFORMANCE], PerformancePreferences()),
+            appIcon = decodeEnumOrDefault(prefs[Keys.APP_ICON], AppIconVariant.ORIGINAL),
             libraryPrefs = decodeOrDefault(prefs[Keys.LIBRARY_PREFS], LibraryPreferences()),
             actionBar = decodeOrDefault(prefs[Keys.ACTION_BAR], PlaybackActionBarConfig()),
             gestures = decodeOrDefault(prefs[Keys.GESTURES], GesturePreferencesConfig()),
@@ -77,15 +83,11 @@ class SettingsRepository(private val context: Context) {
     }
 
     suspend fun resetTheme() {
-        updateTheme(GlassThemeConfig.fromPreset(GlassThemePreset.MIDNIGHT_GLASS))
+        updateTheme(GlassThemeConfig.fromPreset(GlassThemePreset.DIABLO_CRIMSON))
     }
 
     suspend fun updateAmbient(config: AmbientLightingConfig) {
         context.luminaDataStore.edit { it[Keys.AMBIENT] = json.encodeToString(config) }
-    }
-
-    suspend fun updateMiniPlayer(config: MiniPlayerConfig) {
-        context.luminaDataStore.edit { it[Keys.MINI_PLAYER] = json.encodeToString(config) }
     }
 
     suspend fun updateNavBar(config: NavBarConfig) {
@@ -102,6 +104,18 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun updateAudioModePrefs(config: AudioModePreferences) {
         context.luminaDataStore.edit { it[Keys.AUDIO_MODE_PREFS] = json.encodeToString(config) }
+    }
+
+    suspend fun updateEqualizer(config: EqualizerConfig) {
+        context.luminaDataStore.edit { it[Keys.EQUALIZER] = json.encodeToString(config) }
+    }
+
+    suspend fun updatePerformance(config: PerformancePreferences) {
+        context.luminaDataStore.edit { it[Keys.PERFORMANCE] = json.encodeToString(config) }
+    }
+
+    suspend fun updateAppIcon(variant: AppIconVariant) {
+        context.luminaDataStore.edit { it[Keys.APP_ICON] = variant.name }
     }
 
     suspend fun updateLibraryPrefs(config: LibraryPreferences) {
@@ -132,11 +146,13 @@ class SettingsRepository(private val context: Context) {
         context.luminaDataStore.edit { prefs ->
             prefs[Keys.THEME] = json.encodeToString(snapshot.theme)
             prefs[Keys.AMBIENT] = json.encodeToString(snapshot.ambient)
-            prefs[Keys.MINI_PLAYER] = json.encodeToString(snapshot.miniPlayer)
             prefs[Keys.NAV_BAR] = json.encodeToString(snapshot.navBar)
             prefs[Keys.SUBTITLE_STYLE] = json.encodeToString(snapshot.subtitleStyle)
             prefs[Keys.PLAYER_PREFS] = json.encodeToString(snapshot.playerPrefs)
             prefs[Keys.AUDIO_MODE_PREFS] = json.encodeToString(snapshot.audioModePrefs)
+            prefs[Keys.EQUALIZER] = json.encodeToString(snapshot.equalizer)
+            prefs[Keys.PERFORMANCE] = json.encodeToString(snapshot.performance)
+            prefs[Keys.APP_ICON] = snapshot.appIcon.name
             prefs[Keys.LIBRARY_PREFS] = json.encodeToString(snapshot.libraryPrefs)
             prefs[Keys.ACTION_BAR] = json.encodeToString(snapshot.actionBar)
             prefs[Keys.GESTURES] = json.encodeToString(snapshot.gestures)
@@ -152,5 +168,10 @@ class SettingsRepository(private val context: Context) {
     private inline fun <reified T> decodeOrDefault(raw: String?, default: T): T {
         if (raw.isNullOrBlank()) return default
         return runCatching { json.decodeFromString<T>(raw) }.getOrDefault(default)
+    }
+
+    private inline fun <reified E : Enum<E>> decodeEnumOrDefault(raw: String?, default: E): E {
+        if (raw.isNullOrBlank()) return default
+        return runCatching { enumValueOf<E>(raw) }.getOrDefault(default)
     }
 }

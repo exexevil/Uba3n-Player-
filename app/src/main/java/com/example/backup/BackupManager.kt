@@ -89,7 +89,7 @@ class BackupManager(
         runCatching {
             val payload = createBackupPayload()
             val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-            val file = File(backupDir, "lumina_backup_$stamp.json")
+            val file = File(backupDir, "diablo_backup_$stamp.json")
             file.writeText(json.encodeToString(payload))
             LocalBackupFileInfo(
                 fileName = file.name,
@@ -130,7 +130,7 @@ class BackupManager(
         return Intent(Intent.ACTION_SEND).apply {
             type = "application/json"
             putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_SUBJECT, "Lumina Settings Backup")
+            putExtra(Intent.EXTRA_SUBJECT, "Diablo Settings Backup")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
     }
@@ -173,10 +173,10 @@ class BackupManager(
         val parsed = runCatching {
             json.decodeFromString<LuminaBackupV1>(rawJson)
         }.getOrElse {
-            error("Corrupted or invalid Lumina backup JSON.")
+            error("Corrupted or invalid 𝑫𝒊𝒂𝒃𝒍𝒐 backup JSON.")
         }
         if (parsed.formatVersion > LuminaBackupV1.CURRENT_FORMAT_VERSION || parsed.formatVersion <= 0) {
-            error("Unsupported backup format version (${parsed.formatVersion}). Please update Lumina.")
+            error("Unsupported backup format version (${parsed.formatVersion}). Please update 𝑫𝒊𝒂𝒃𝒍𝒐.")
         }
         return parsed
     }

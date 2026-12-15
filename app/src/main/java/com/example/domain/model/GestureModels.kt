@@ -5,7 +5,6 @@ import kotlinx.serialization.Serializable
 @Serializable
 enum class GestureCategory(val displayName: String) {
     VIDEO_PLAYER("Video Player"),
-    VIDEO_MINI_PLAYER("Video Mini-Player"),
     AUDIO_MINI_PLAYER("Audio Mini-Player"),
     LIBRARY("Library & Cards"),
     NAVIGATION("Navigation & Action Bar")
@@ -33,7 +32,7 @@ enum class GestureAction(val displayName: String) {
     ENTER_FULLSCREEN("Enter Fullscreen"),
     EXIT_FULLSCREEN("Exit Fullscreen"),
     TOGGLE_FULLSCREEN("Toggle Fullscreen"),
-    MINIMIZE_TO_MINI_PLAYER("Minimize to Mini-Player"),
+    MINIMIZE_TO_MINI_PLAYER("Enter Picture-in-Picture"),
     TOGGLE_ORIENTATION("Toggle Portrait / Landscape"),
     TOGGLE_LOCK("Lock / Unlock Controls"),
     TOGGLE_MUTE("Toggle Mute"),
@@ -44,12 +43,9 @@ enum class GestureAction(val displayName: String) {
     ZOOM_VIDEO("Pinch Zoom Video"),
     EXPAND_MAIN_PLAYER("Expand Player"),
     EXPAND_FULLSCREEN("Expand Fullscreen"),
-    CLOSE_MINI_PLAYER("Close Mini-Player"),
-    OPEN_QUICK_SETTINGS("Mini-Player Quick Settings"),
-    FLOAT_OVER_APPS("Float Over Other Apps"),
+    CLOSE_MINI_PLAYER("Dismiss Mini-Player"),
+    OPEN_QUICK_SETTINGS("Mini-Player Settings"),
     TOGGLE_AUDIO_MODE("Switch to Audio Mode"),
-    DRAG_MOVE("Drag Position"),
-    RESIZE_CORNER("Drag / Pinch Resize"),
     TOGGLE_FAVORITE("Toggle Favorite"),
     PLAY_NEXT("Play Next"),
     ADD_TO_QUEUE("Add to Queue"),
@@ -212,113 +208,9 @@ enum class GestureId(
         title = "Center Swipe Down",
         description = "Swipe downward near the center of the video",
         allowedActions = listOf(
-            GestureAction.MINIMIZE_TO_MINI_PLAYER,
             GestureAction.EXIT_FULLSCREEN,
+            GestureAction.MINIMIZE_TO_MINI_PLAYER,
             GestureAction.TOGGLE_ORIENTATION,
-            GestureAction.NONE
-        )
-    ),
-
-    // Video Mini-Player
-    MINI_VIDEO_SINGLE_TAP(
-        category = GestureCategory.VIDEO_MINI_PLAYER,
-        title = "Mini-Video Single Tap",
-        description = "Tap the floating video mini-player when controls are visible",
-        allowedActions = listOf(
-            GestureAction.TOGGLE_CONTROLS,
-            GestureAction.PLAY_PAUSE,
-            GestureAction.EXPAND_MAIN_PLAYER,
-            GestureAction.NONE
-        )
-    ),
-    MINI_VIDEO_DOUBLE_TAP(
-        category = GestureCategory.VIDEO_MINI_PLAYER,
-        title = "Mini-Video Double Tap",
-        description = "Double-tap the floating video mini-player",
-        allowedActions = listOf(
-            GestureAction.EXPAND_MAIN_PLAYER,
-            GestureAction.PLAY_PAUSE,
-            GestureAction.TOGGLE_MUTE,
-            GestureAction.NONE
-        )
-    ),
-    MINI_VIDEO_LONG_PRESS(
-        category = GestureCategory.VIDEO_MINI_PLAYER,
-        title = "Mini-Video Long Press",
-        description = "Hold on the floating video mini-player",
-        allowedActions = listOf(
-            GestureAction.OPEN_QUICK_SETTINGS,
-            GestureAction.FLOAT_OVER_APPS,
-            GestureAction.EXPAND_MAIN_PLAYER,
-            GestureAction.NONE
-        )
-    ),
-    MINI_VIDEO_DRAG_MOVE(
-        category = GestureCategory.VIDEO_MINI_PLAYER,
-        title = "Mini-Video Drag Move",
-        description = "Drag the floating video mini-player anywhere inside safe bounds",
-        allowedActions = listOf(
-            GestureAction.DRAG_MOVE,
-            GestureAction.NONE
-        )
-    ),
-    MINI_VIDEO_DRAG_RESIZE(
-        category = GestureCategory.VIDEO_MINI_PLAYER,
-        title = "Mini-Video Corner Resize",
-        description = "Drag corner handles to freely resize the floating video window",
-        allowedActions = listOf(
-            GestureAction.RESIZE_CORNER,
-            GestureAction.NONE
-        )
-    ),
-    MINI_VIDEO_PINCH_RESIZE(
-        category = GestureCategory.VIDEO_MINI_PLAYER,
-        title = "Mini-Video Pinch Resize",
-        description = "Pinch with two fingers directly on the floating video mini-player",
-        allowedActions = listOf(
-            GestureAction.RESIZE_CORNER,
-            GestureAction.NONE
-        )
-    ),
-    MINI_VIDEO_SWIPE_LEFT(
-        category = GestureCategory.VIDEO_MINI_PLAYER,
-        title = "Mini-Video Swipe Left",
-        description = "Swipe left on mini-player when free drag is disabled",
-        allowedActions = listOf(
-            GestureAction.NEXT_TRACK,
-            GestureAction.SEEK_BACKWARD,
-            GestureAction.CLOSE_MINI_PLAYER,
-            GestureAction.NONE
-        )
-    ),
-    MINI_VIDEO_SWIPE_RIGHT(
-        category = GestureCategory.VIDEO_MINI_PLAYER,
-        title = "Mini-Video Swipe Right",
-        description = "Swipe right on mini-player when free drag is disabled",
-        allowedActions = listOf(
-            GestureAction.PREVIOUS_TRACK,
-            GestureAction.SEEK_FORWARD,
-            GestureAction.CLOSE_MINI_PLAYER,
-            GestureAction.NONE
-        )
-    ),
-    MINI_VIDEO_SWIPE_UP(
-        category = GestureCategory.VIDEO_MINI_PLAYER,
-        title = "Mini-Video Swipe Up",
-        description = "Swipe up on mini-player when free drag is disabled",
-        allowedActions = listOf(
-            GestureAction.EXPAND_MAIN_PLAYER,
-            GestureAction.EXPAND_FULLSCREEN,
-            GestureAction.NONE
-        )
-    ),
-    MINI_VIDEO_SWIPE_DOWN(
-        category = GestureCategory.VIDEO_MINI_PLAYER,
-        title = "Mini-Video Swipe Down",
-        description = "Swipe down on mini-player when free drag is disabled",
-        allowedActions = listOf(
-            GestureAction.CLOSE_MINI_PLAYER,
-            GestureAction.TOGGLE_MUTE,
             GestureAction.NONE
         )
     ),
@@ -531,53 +423,9 @@ enum class GestureId(
         )
         VIDEO_SWIPE_DOWN -> GestureRuleConfig(
             enabled = true,
-            action = GestureAction.MINIMIZE_TO_MINI_PLAYER,
+            action = GestureAction.EXIT_FULLSCREEN,
             swipeDistanceDp = 56f,
             activationZone = GestureZone.CENTER
-        )
-        MINI_VIDEO_SINGLE_TAP -> GestureRuleConfig(
-            enabled = true,
-            action = GestureAction.TOGGLE_CONTROLS
-        )
-        MINI_VIDEO_DOUBLE_TAP -> GestureRuleConfig(
-            enabled = true,
-            action = GestureAction.EXPAND_MAIN_PLAYER
-        )
-        MINI_VIDEO_LONG_PRESS -> GestureRuleConfig(
-            enabled = true,
-            action = GestureAction.OPEN_QUICK_SETTINGS
-        )
-        MINI_VIDEO_DRAG_MOVE -> GestureRuleConfig(
-            enabled = true,
-            action = GestureAction.DRAG_MOVE
-        )
-        MINI_VIDEO_DRAG_RESIZE -> GestureRuleConfig(
-            enabled = true,
-            action = GestureAction.RESIZE_CORNER
-        )
-        MINI_VIDEO_PINCH_RESIZE -> GestureRuleConfig(
-            enabled = true,
-            action = GestureAction.RESIZE_CORNER
-        )
-        MINI_VIDEO_SWIPE_LEFT -> GestureRuleConfig(
-            enabled = true,
-            action = GestureAction.NEXT_TRACK,
-            swipeDistanceDp = 44f
-        )
-        MINI_VIDEO_SWIPE_RIGHT -> GestureRuleConfig(
-            enabled = true,
-            action = GestureAction.PREVIOUS_TRACK,
-            swipeDistanceDp = 44f
-        )
-        MINI_VIDEO_SWIPE_UP -> GestureRuleConfig(
-            enabled = true,
-            action = GestureAction.EXPAND_MAIN_PLAYER,
-            swipeDistanceDp = 44f
-        )
-        MINI_VIDEO_SWIPE_DOWN -> GestureRuleConfig(
-            enabled = true,
-            action = GestureAction.CLOSE_MINI_PLAYER,
-            swipeDistanceDp = 48f
         )
         MINI_AUDIO_SINGLE_TAP -> GestureRuleConfig(
             enabled = true,

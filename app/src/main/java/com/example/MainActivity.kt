@@ -1,31 +1,103 @@
 package com.example
 
-import android.app.PictureInPictureParams
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.content.res.Configuration
+import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
-import android.util.Rational
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.runtime.getValue
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import com.example.domain.model.MediaType
 import com.example.playback.LuminaPlaybackService
+import com.example.playback.PipController
 import com.example.playback.PlayerDisplayMode
 import com.example.ui.LuminaRootApp
 import com.example.ui.LuminaViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
     private val viewModel: LuminaViewModel by viewModels()
+    private val isInPipModeFlow = MutableStateFlow(false)
+    private var latestVideoSourceRect: Rect? = null
+
+    private val pipActionReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                PipController.ACTION_PIP_PLAY_PAUSE -> viewModel.playback.togglePlayPause()
+                PipController.ACTION_PIP_PREV -> viewModel.playback.previousTrack()
+                PipController.ACTION_PIP_NEXT -> viewModel.playback.nextTrack()
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         handleIncomingIntent(intent)
 
-        setContent {
-            LuminaRootApp(viewModel = viewModel)
+        val pipFilter = IntentFilter().apply {
+            addAction(PipController.ACTION_PIP_PLAY_PAUSE)
+            addAction(PipController.ACTION_PIP_PREV)
+            addAction(PipController.ACTION_PIP_NEXT)
         }
+        ContextCompat.registerReceiver(
+            this,
+            pipActionReceiver,
+            pipFilter,
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+
+        lifecycleScope.launch {
+            combine(
+                viewModel.playbackState,
+                viewModel.settings
+            ) { pb, settings ->
+                pb to settings.playerPrefs
+            }.collect { (pb, prefs) ->
+                if (pb.displayMode == PlayerDisplayMode.FULL_VIDEO && prefs.pipEnabled) {
+                    PipController.updatePipParams(
+                        activity = this@MainActivity,
+                        playback = pb,
+                        prefs = prefs,
+                        sourceRect = latestVideoSourceRect
+                    )
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    PipController.updatePipParams(
+                        activity = this@MainActivity,
+                        playback = pb,
+                        prefs = prefs,
+                        sourceRect = null
+                    )
+                }
+            }
+        }
+
+        setContent {
+            val pipMode by isInPipModeFlow.collectAsStateWithLifecycle()
+            LuminaRootApp(
+                viewModel = viewModel,
+                isInPipMode = pipMode,
+                onEnterPip = { triggerManualPip() },
+                onVideoBoundsChanged = { rect -> latestVideoSourceRect = rect }
+            )
+        }
+    }
+
+    override fun onDestroy() {
+        runCatching { unregisterReceiver(pipActionReceiver) }
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -37,40 +109,56 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         viewModel.onPermissionsResult()
-        viewModel.onAppResumed()
     }
 
     override fun onStop() {
         super.onStop()
         if (!isChangingConfigurations) {
-            viewModel.onAppBackgrounded()
+            val pb = viewModel.playbackState.value
+            val inPip = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                isInPictureInPictureMode
+            } else {
+                isInPipModeFlow.value
+            }
+            // Pause standalone video if the user dismissed PiP or backgrounded without Audio Mode.
+            if (!inPip &&
+                pb.displayMode == PlayerDisplayMode.FULL_VIDEO &&
+                pb.currentItem?.type == MediaType.VIDEO &&
+                !pb.preferAudioModeOnExpand
+            ) {
+                viewModel.playback.playerOrNull?.let { player ->
+                    if (player.isPlaying) player.pause()
+                }
+            }
         }
     }
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        val pb = viewModel.playbackState.value
-        val miniCfg = viewModel.settings.value.miniPlayer
-        val prefs = viewModel.settings.value.playerPrefs
-        if (miniCfg.crossAppOverlayEnabled && viewModel.overlayManager.canDrawOverlays() && pb.currentItem != null) {
-            return
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            if (prefs.autoEnterPip &&
-                pb.displayMode == PlayerDisplayMode.FULL_VIDEO &&
-                pb.isPlaying
-            ) {
-                runCatching {
-                    val w = pb.videoWidth.takeIf { it > 0 } ?: 16
-                    val h = pb.videoHeight.takeIf { it > 0 } ?: 9
-                    val aspectRatio = Rational(w, h).coerceIn(Rational(100, 239), Rational(239, 100))
-                    val params = PictureInPictureParams.Builder()
-                        .setAspectRatio(aspectRatio)
-                        .build()
-                    enterPictureInPictureMode(params)
-                }
+        if (Build.VERSION.SDK_INT in Build.VERSION_CODES.O until Build.VERSION_CODES.S) {
+            val pb = viewModel.playbackState.value
+            val prefs = viewModel.settings.value.playerPrefs
+            if (PipController.shouldAutoEnterPip(pb, prefs)) {
+                triggerManualPip()
             }
         }
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        isInPipModeFlow.value = isInPictureInPictureMode
+    }
+
+    private fun triggerManualPip() {
+        PipController.enterPip(
+            activity = this,
+            playback = viewModel.playbackState.value,
+            prefs = viewModel.settings.value.playerPrefs,
+            sourceRect = latestVideoSourceRect
+        )
     }
 
     private fun handleIncomingIntent(intent: Intent?) {

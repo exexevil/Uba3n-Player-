@@ -124,7 +124,7 @@ fun GestureManagerScreen(
         item(key = "master_toggle") {
             SettingsToggleCard(
                 title = "Master Gesture Engine",
-                subtitle = "Enable customizable touch, swipe, pinch, and long-press controls across Lumina",
+                subtitle = "Enable customizable touch, swipe, pinch, and long-press controls across 𝑫𝒊𝒂𝒃𝒍𝒐",
                 checked = gestures.masterEnabled,
                 onCheckedChange = { viewModel.updateGestures(gestures.copy(masterEnabled = it)) }
             )
@@ -192,7 +192,7 @@ fun GestureManagerScreen(
                         }
                     } else {
                         Text(
-                            text = "All active video, mini-player, audio, and library gesture thresholds are balanced.",
+                            text = "All active video, audio mini-player, audio mode, and navigation gesture thresholds are balanced.",
                             style = MaterialTheme.typography.bodySmall,
                             color = tokens.textSecondary
                         )

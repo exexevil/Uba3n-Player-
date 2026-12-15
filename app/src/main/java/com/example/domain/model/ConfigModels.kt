@@ -3,7 +3,41 @@ package com.example.domain.model
 import kotlinx.serialization.Serializable
 
 @Serializable
+enum class AppIconVariant(
+    val displayName: String,
+    val aliasClassSuffix: String,
+    val subtitle: String
+) {
+    ORIGINAL(
+        displayName = "Diablo Signature",
+        aliasClassSuffix = ".LauncherAliasOriginal",
+        subtitle = "Obsidian blade badge with crimson-violet ring"
+    ),
+    DARK_ANIME(
+        displayName = "Crimson Oni",
+        aliasClassSuffix = ".LauncherAliasDarkAnime",
+        subtitle = "Anime crimson crescent emblem in deep violet shadow"
+    ),
+    MINIMAL_DARK(
+        displayName = "Minimal Obsidian",
+        aliasClassSuffix = ".LauncherAliasMinimalDark",
+        subtitle = "Stealth matte obsidian emblem with subtle ring"
+    ),
+    CRIMSON_NEON(
+        displayName = "Crimson Neon",
+        aliasClassSuffix = ".LauncherAliasCrimsonNeon",
+        subtitle = "Electric scarlet core with glowing crimson crest"
+    ),
+    VIOLET_SHADOW(
+        displayName = "Violet Shadow",
+        aliasClassSuffix = ".LauncherAliasVioletShadow",
+        subtitle = "Deep amethyst crest with electric violet aura"
+    )
+}
+
+@Serializable
 enum class GlassThemePreset(val displayName: String) {
+    DIABLO_CRIMSON("Diablo Crimson"),
     MIDNIGHT_GLASS("Midnight Glass"),
     AURORA_GLASS("Aurora Glass"),
     OCEAN_GLASS("Ocean Glass"),
@@ -23,23 +57,38 @@ enum class IconAppearance(val displayName: String) {
 
 @Serializable
 data class GlassThemeConfig(
-    val id: String = "preset_midnight",
-    val name: String = "Midnight Glass",
-    val preset: GlassThemePreset = GlassThemePreset.MIDNIGHT_GLASS,
+    val id: String = "preset_diablo_crimson",
+    val name: String = "Diablo Crimson",
+    val preset: GlassThemePreset = GlassThemePreset.DIABLO_CRIMSON,
     val isLight: Boolean = false,
-    val primaryAccentArgb: Long = 0xFF38BDF8,
-    val secondaryAccentArgb: Long = 0xFFA855F7,
-    val backgroundArgb: Long = 0xFF070912,
-    val glassTransparency: Float = 0.14f,
-    val blurIntensity: Float = 20f,
-    val borderOpacity: Float = 0.24f,
+    val primaryAccentArgb: Long = 0xFFDC2626,
+    val secondaryAccentArgb: Long = 0xFF8B5CF6,
+    val backgroundArgb: Long = 0xFF06060A,
+    val glassTransparency: Float = 0.13f,
+    val blurIntensity: Float = 22f,
+    val borderOpacity: Float = 0.22f,
     val cornerRadiusDp: Float = 22f,
-    val shadowIntensity: Float = 0.35f,
-    val ambientInfluence: Float = 0.72f,
+    val shadowIntensity: Float = 0.34f,
+    val ambientInfluence: Float = 0.78f,
     val iconAppearance: IconAppearance = IconAppearance.FILLED
 ) {
     companion object {
         fun fromPreset(preset: GlassThemePreset): GlassThemeConfig = when (preset) {
+            GlassThemePreset.DIABLO_CRIMSON -> GlassThemeConfig(
+                id = "preset_diablo_crimson",
+                name = preset.displayName,
+                preset = preset,
+                isLight = false,
+                primaryAccentArgb = 0xFFDC2626,
+                secondaryAccentArgb = 0xFF8B5CF6,
+                backgroundArgb = 0xFF06060A,
+                glassTransparency = 0.13f,
+                blurIntensity = 22f,
+                borderOpacity = 0.22f,
+                cornerRadiusDp = 22f,
+                shadowIntensity = 0.34f,
+                ambientInfluence = 0.78f
+            )
             GlassThemePreset.MIDNIGHT_GLASS -> GlassThemeConfig(
                 id = "preset_midnight",
                 name = preset.displayName,
@@ -145,7 +194,7 @@ data class GlassThemeConfig(
                 shadowIntensity = 0.18f,
                 ambientInfluence = 0.55f
             )
-            GlassThemePreset.CUSTOM -> fromPreset(GlassThemePreset.MIDNIGHT_GLASS).copy(
+            GlassThemePreset.CUSTOM -> fromPreset(GlassThemePreset.DIABLO_CRIMSON).copy(
                 id = "custom_active",
                 name = "Custom Glass",
                 preset = GlassThemePreset.CUSTOM
@@ -170,6 +219,19 @@ enum class AmbientColorMode(val displayName: String) {
 }
 
 @Serializable
+enum class AmbientPalettePreset(
+    val displayName: String,
+    val primaryArgb: Long,
+    val secondaryArgb: Long
+) {
+    CRIMSON_VIOLET("Crimson & Violet", 0xFFDC2626, 0xFF8B5CF6),
+    BLUE_PURPLE("Blue & Purple", 0xFF38BDF8, 0xFFA855F7),
+    CYAN_DEEP_BLUE("Cyan & Deep Blue", 0xFF22D3EE, 0xFF2563EB),
+    PINK_MAGENTA("Pink & Magenta", 0xFFF43F5E, 0xFFD946EF),
+    EMERALD_TEAL("Emerald & Teal", 0xFF10B981, 0xFF14B8A6)
+}
+
+@Serializable
 data class AmbientLightingConfig(
     val enabled: Boolean = true,
     val intensity: Float = 0.72f,
@@ -179,8 +241,9 @@ data class AmbientLightingConfig(
     val animationSpeed: Float = 1.0f,
     val position: AmbientPosition = AmbientPosition.TOP,
     val dynamicColorExtraction: Boolean = true,
-    val staticPrimaryArgb: Long = 0xFF38BDF8,
-    val staticSecondaryArgb: Long = 0xFFA855F7,
+    val staticPrimaryArgb: Long = 0xFFDC2626,
+    val staticSecondaryArgb: Long = 0xFF8B5CF6,
+    val palettePreset: AmbientPalettePreset = AmbientPalettePreset.CRIMSON_VIOLET,
     val colorMode: AmbientColorMode = AmbientColorMode.AUTOMATIC,
     val videoSpecificLighting: Boolean = true,
     val libraryCardLighting: Boolean = true,
@@ -239,6 +302,10 @@ enum class MiniPlayerAlignment(val displayName: String) {
     BOTTOM_RIGHT("Bottom Right")
 }
 
+/**
+ * Preserved solely so legacy V1 backup files deserialize cleanly without breaking imports.
+ * Floating video mini-players were replaced by native Android Picture-in-Picture.
+ */
 @Serializable
 data class MiniPlayerConfig(
     val sizeScale: Float = 1.0f,
@@ -265,13 +332,11 @@ data class MiniPlayerConfig(
     val crossAppOverlayEnabled: Boolean = false,
     val overlayX: Int = 36,
     val overlayY: Int = 220,
-    // Auto-Hide Controls (default strictly 1300ms)
     val autoHideControlsEnabled: Boolean = true,
     val autoHideDelayMs: Long = 1300L,
     val controlsFadeInEnabled: Boolean = true,
     val controlsFadeOutEnabled: Boolean = true,
     val controlsAnimationDurationMs: Int = 220,
-    // Freely Resizable Floating Video Player
     val sizePreset: MiniPlayerSizePreset = MiniPlayerSizePreset.MEDIUM,
     val customWidthDp: Float = 264f,
     val customHeightDp: Float = 152f,
@@ -281,7 +346,6 @@ data class MiniPlayerConfig(
     val maxHeightDp: Float = 310f,
     val aspectRatioLocked: Boolean = true,
     val resizeHandleSizeDp: Float = 26f,
-    // Position & Snapping
     val freePositionEnabled: Boolean = true,
     val alignmentPreset: MiniPlayerAlignment = MiniPlayerAlignment.BOTTOM_RIGHT,
     val edgeSnapEnabled: Boolean = true,
@@ -289,14 +353,11 @@ data class MiniPlayerConfig(
     val rememberLastPosition: Boolean = true,
     val savedPosXDp: Float = -1f,
     val savedPosYDp: Float = -1f,
-    // Extended Visuals
     val shadowIntensity: Float = 0.55f,
     val useDynamicAmbientGlow: Boolean = true,
-    val ambientGlowPrimaryArgb: Long = 0xFF38BDF8,
-    val ambientGlowSecondaryArgb: Long = 0xFFA855F7
-) {
-    fun resolvedAutoHideDelayMs(): Long = autoHideDelayMs.coerceIn(500L, 10_000L)
-}
+    val ambientGlowPrimaryArgb: Long = 0xFFDC2626,
+    val ambientGlowSecondaryArgb: Long = 0xFF8B5CF6
+)
 
 @Serializable
 enum class NavBarStyle(val displayName: String) {
@@ -314,6 +375,15 @@ enum class NavIndicatorStyle(val displayName: String) {
 }
 
 @Serializable
+enum class NavTabIconStyle(val displayName: String) {
+    DEFAULT("Default"),
+    FILLED("Always Filled"),
+    OUTLINED("Minimal Outlined"),
+    BOLD("Large Active"),
+    GLOW("Ambient Halo")
+}
+
+@Serializable
 data class NavBarConfig(
     val glassTransparency: Float = 0.20f,
     val blurIntensity: Float = 22f,
@@ -321,9 +391,32 @@ data class NavBarConfig(
     val iconSizeDp: Float = 22f,
     val style: NavBarStyle = NavBarStyle.FLOATING_PILL,
     val indicatorStyle: NavIndicatorStyle = NavIndicatorStyle.GLOW_PILL,
-    val backgroundArgb: Long = 0xFF0E1424,
-    val ambientInfluence: Boolean = true
-)
+    val backgroundArgb: Long = 0xFF0E0E15,
+    val ambientInfluence: Boolean = true,
+    val enabledTabs: List<String> = DEFAULT_TAB_ORDER,
+    val showLabels: Boolean = true,
+    val barHeightDp: Float = 66f,
+    val itemSpacingDp: Float = 4f,
+    val tabIconStyles: Map<String, String> = emptyMap()
+) {
+    fun resolvedTabKeys(): List<String> {
+        val valid = enabledTabs.filter { it in DEFAULT_TAB_ORDER }.distinct()
+        return valid.ifEmpty { listOf(DEFAULT_TAB_ORDER.first()) }
+    }
+
+    fun allOrderedTabKeys(): List<String> {
+        return (enabledTabs.filter { it in DEFAULT_TAB_ORDER } + DEFAULT_TAB_ORDER).distinct()
+    }
+
+    fun iconStyleFor(routeKey: String): NavTabIconStyle {
+        val raw = tabIconStyles[routeKey] ?: return NavTabIconStyle.DEFAULT
+        return NavTabIconStyle.entries.firstOrNull { it.name == raw } ?: NavTabIconStyle.DEFAULT
+    }
+
+    companion object {
+        val DEFAULT_TAB_ORDER = listOf("library", "videos", "audio", "playlists", "settings")
+    }
+}
 
 @Serializable
 data class SubtitleStyleConfig(
@@ -352,6 +445,14 @@ enum class PlayerOrientationMode(val displayName: String) {
 }
 
 @Serializable
+enum class PipAspectRatioOption(val displayName: String, val width: Int, val height: Int) {
+    AUTO("Auto (Video Aspect)", 16, 9),
+    SIXTEEN_NINE("16:9 Widescreen", 16, 9),
+    FOUR_THREE("4:3 Classic", 4, 3),
+    SQUARE("1:1 Square", 1, 1)
+}
+
+@Serializable
 data class PlayerPreferences(
     val defaultAspectRatio: VideoAspectRatioMode = VideoAspectRatioMode.FIT,
     val defaultSpeed: Float = 1.0f,
@@ -360,11 +461,24 @@ data class PlayerPreferences(
     val smartShuffleEnabled: Boolean = true,
     val swipeGesturesEnabled: Boolean = true,
     val doubleTapSeekSeconds: Int = 10,
+    val pipEnabled: Boolean = true,
     val autoEnterPip: Boolean = true,
+    val pipShowPlayPause: Boolean = true,
+    val pipShowNextPrev: Boolean = true,
+    val pipAspectRatio: PipAspectRatioOption = PipAspectRatioOption.AUTO,
     val keepScreenOn: Boolean = true,
     val rememberOrientationPreference: Boolean = false,
     val preferredOrientation: PlayerOrientationMode = PlayerOrientationMode.PORTRAIT
 )
+
+@Serializable
+enum class AudioMiniPlayerPreset(val displayName: String) {
+    DARK_GLASS("Dark Glass"),
+    PREMIUM_GLASS("Premium Glass"),
+    MINIMAL_BAR("Minimal Bar"),
+    ROUNDED_PILL("Rounded Pill"),
+    ARTWORK_AMBIENT("Artwork Ambient")
+}
 
 @Serializable
 data class AudioModePreferences(
@@ -372,15 +486,28 @@ data class AudioModePreferences(
     val ambientBackdrop: Boolean = true,
     val continueInBackground: Boolean = true,
     val showPlaybackSpeedChip: Boolean = true,
+    val miniPlayerPreset: AudioMiniPlayerPreset = AudioMiniPlayerPreset.PREMIUM_GLASS,
     val miniPlayerHeightDp: Float = 72f,
     val miniPlayerCornerRadiusDp: Float = 26f,
+    val miniPlayerArtworkSizeDp: Float = 46f,
+    val miniPlayerItemSpacingDp: Float = 10f,
     val miniPlayerTransparency: Float = 0.20f,
     val miniPlayerBlurDp: Float = 24f,
     val miniPlayerShowArtwork: Boolean = true,
     val miniPlayerSpinArtwork: Boolean = true,
+    val miniPlayerShowTitle: Boolean = true,
+    val miniPlayerShowArtist: Boolean = true,
+    val miniPlayerShowPlayPause: Boolean = true,
     val miniPlayerShowNextPrev: Boolean = true,
+    val miniPlayerShowClose: Boolean = true,
+    val miniPlayerShowExpand: Boolean = true,
     val miniPlayerShowProgress: Boolean = true,
     val miniPlayerAccentBorder: Boolean = true,
+    val miniPlayerTapToExpand: Boolean = true,
+    val miniPlayerDismissKeepsPlayback: Boolean = true,
+    val miniPlayerUseDynamicColors: Boolean = true,
+    val miniPlayerUseGradient: Boolean = true,
+    val miniPlayerCustomAccentArgb: Long = 0xFFDC2626,
     val miniPlayerCompactLayout: Boolean = false,
     val miniPlayerWidthFraction: Float = 0.94f,
     val miniPlayerPosition: MiniPlayerPosition = MiniPlayerPosition.ABOVE_NAV_CENTER,
@@ -390,6 +517,121 @@ data class AudioModePreferences(
     val miniPlayerAutoHideControls: Boolean = true,
     val miniPlayerAutoHideDelayMs: Long = 1300L,
     val miniPlayerFadeAnimationDurationMs: Int = 220
+) {
+    fun applyPreset(preset: AudioMiniPlayerPreset): AudioModePreferences = when (preset) {
+        AudioMiniPlayerPreset.DARK_GLASS -> copy(
+            miniPlayerPreset = preset,
+            miniPlayerHeightDp = 70f,
+            miniPlayerCornerRadiusDp = 20f,
+            miniPlayerTransparency = 0.14f,
+            miniPlayerUseGradient = false,
+            miniPlayerAccentBorder = true,
+            miniPlayerGlowIntensity = 0.45f,
+            miniPlayerCompactLayout = false
+        )
+        AudioMiniPlayerPreset.PREMIUM_GLASS -> copy(
+            miniPlayerPreset = preset,
+            miniPlayerHeightDp = 74f,
+            miniPlayerCornerRadiusDp = 26f,
+            miniPlayerTransparency = 0.22f,
+            miniPlayerUseGradient = true,
+            miniPlayerUseDynamicColors = true,
+            miniPlayerAccentBorder = true,
+            miniPlayerGlowIntensity = 0.85f,
+            miniPlayerCompactLayout = false
+        )
+        AudioMiniPlayerPreset.MINIMAL_BAR -> copy(
+            miniPlayerPreset = preset,
+            miniPlayerHeightDp = 62f,
+            miniPlayerCornerRadiusDp = 16f,
+            miniPlayerTransparency = 0.12f,
+            miniPlayerUseGradient = false,
+            miniPlayerAccentBorder = false,
+            miniPlayerShowNextPrev = false,
+            miniPlayerCompactLayout = true
+        )
+        AudioMiniPlayerPreset.ROUNDED_PILL -> copy(
+            miniPlayerPreset = preset,
+            miniPlayerHeightDp = 68f,
+            miniPlayerCornerRadiusDp = 36f,
+            miniPlayerTransparency = 0.24f,
+            miniPlayerUseGradient = true,
+            miniPlayerAccentBorder = true,
+            miniPlayerGlowIntensity = 0.75f,
+            miniPlayerCompactLayout = false
+        )
+        AudioMiniPlayerPreset.ARTWORK_AMBIENT -> copy(
+            miniPlayerPreset = preset,
+            miniPlayerHeightDp = 78f,
+            miniPlayerCornerRadiusDp = 24f,
+            miniPlayerArtworkSizeDp = 52f,
+            miniPlayerUseDynamicColors = true,
+            miniPlayerUseGradient = true,
+            miniPlayerAccentBorder = true,
+            miniPlayerGlowIntensity = 1.0f,
+            miniPlayerCompactLayout = false
+        )
+    }
+}
+
+@Serializable
+enum class EqualizerPreset(
+    val displayName: String,
+    val bandOffsetsMb: List<Int>
+) {
+    NORMAL("Normal", listOf(0, 0, 0, 0, 0)),
+    BALANCED("Balanced", listOf(150, 50, 0, 100, 200)),
+    BASS_BOOST("Bass Boost", listOf(650, 450, 100, 0, 100)),
+    TREBLE_BOOST("Treble Boost", listOf(0, 0, 150, 450, 700)),
+    VOCAL("Vocal", listOf(-200, 100, 450, 400, 100)),
+    CLASSICAL("Classical", listOf(350, 200, -100, 250, 400)),
+    ROCK("Rock", listOf(500, 250, -150, 300, 550)),
+    POP("Pop", listOf(-100, 250, 450, 200, -100)),
+    JAZZ("Jazz", listOf(350, 150, -150, 250, 400)),
+    CUSTOM("Custom", listOf(0, 0, 0, 0, 0))
+}
+
+@Serializable
+data class EqualizerConfig(
+    val enabled: Boolean = false,
+    val preset: EqualizerPreset = EqualizerPreset.NORMAL,
+    val bandLevelsMb: List<Int> = EqualizerPreset.NORMAL.bandOffsetsMb,
+    val bassBoostStrength: Int = 0,
+    val virtualizerStrength: Int = 0,
+    val preampGainMb: Int = 0,
+    val channelBalance: Float = 0f,
+    val crossfadeEnabled: Boolean = false,
+    val crossfadeMs: Int = 1500,
+    val gaplessEnabled: Boolean = true
+) {
+    fun normalizedBands(bandCount: Int): List<Int> {
+        val count = bandCount.coerceAtLeast(1)
+        val src = if (preset != EqualizerPreset.CUSTOM && bandLevelsMb.isEmpty()) {
+            preset.bandOffsetsMb
+        } else {
+            bandLevelsMb
+        }
+        if (src.isEmpty()) return List(count) { 0 }
+        return List(count) { idx ->
+            val mapped = ((idx.toFloat() / count.coerceAtLeast(1)) * src.size).toInt().coerceIn(0, src.lastIndex)
+            src[mapped].coerceIn(-1500, 1500)
+        }
+    }
+}
+
+@Serializable
+enum class AnimationQuality(val displayName: String, val durationScale: Float) {
+    REDUCED("Reduced Motion", 0.55f),
+    BALANCED("Balanced", 0.85f),
+    ULTRA("Ultra Smooth", 1.0f)
+}
+
+@Serializable
+data class PerformancePreferences(
+    val animationQuality: AnimationQuality = AnimationQuality.ULTRA,
+    val ambientIntensityCap: Float = 1.0f,
+    val thumbnailCacheMb: Int = 96,
+    val smoothOpeningTransitions: Boolean = true
 )
 
 @Serializable
@@ -455,6 +697,9 @@ data class LuminaSettingsSnapshot(
     val subtitleStyle: SubtitleStyleConfig = SubtitleStyleConfig(),
     val playerPrefs: PlayerPreferences = PlayerPreferences(),
     val audioModePrefs: AudioModePreferences = AudioModePreferences(),
+    val equalizer: EqualizerConfig = EqualizerConfig(),
+    val performance: PerformancePreferences = PerformancePreferences(),
+    val appIcon: AppIconVariant = AppIconVariant.ORIGINAL,
     val libraryPrefs: LibraryPreferences = LibraryPreferences(),
     val actionBar: PlaybackActionBarConfig = PlaybackActionBarConfig(),
     val gestures: GesturePreferencesConfig = GesturePreferencesConfig(),
