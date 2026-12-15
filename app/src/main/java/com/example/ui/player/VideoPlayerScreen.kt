@@ -1220,15 +1220,15 @@ private fun VideoGestureOverlay(
                         val rule = latestGestures.ruleFor(gestureId)
                         if (latestGestures.masterEnabled && rule.enabled && rule.activationZone.matches(nx)) {
                             val effectiveRule = if (rule.seekSeconds <= 0) {
-                                rule.copy(seekSeconds = latestDoubleTapLegacy)
+                                rule.copy(seekDurationSec = latestDoubleTapLegacy)
                             } else rule
                             onDispatchAction(effectiveRule.action, effectiveRule, 0f)
                         } else if (!latestGestures.masterEnabled && latestSwipeLegacy) {
                             val sec = latestDoubleTapLegacy
                             if (nx < 0.5f) {
-                                onDispatchAction(GestureAction.SEEK_BACKWARD, rule.copy(seekSeconds = sec), -1f)
+                                onDispatchAction(GestureAction.SEEK_BACKWARD, rule.copy(seekDurationSec = sec), -1f)
                             } else {
-                                onDispatchAction(GestureAction.SEEK_FORWARD, rule.copy(seekSeconds = sec), 1f)
+                                onDispatchAction(GestureAction.SEEK_FORWARD, rule.copy(seekDurationSec = sec), 1f)
                             }
                         }
                     },
