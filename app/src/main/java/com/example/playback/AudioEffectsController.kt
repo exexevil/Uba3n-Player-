@@ -34,6 +34,7 @@ enum class SleepTimerOption(val label: String, val minutes: Int) {
     END_OF_TRACK("End of Track", -1)
 }
 
+@OptIn(UnstableApi::class)
 data class AudioEffectsHardwareState(
     val audioSessionId: Int = C.AUDIO_SESSION_ID_UNSET,
     val equalizerSupported: Boolean = false,
@@ -143,6 +144,7 @@ class AudioEffectsController(
         onSleepPauseCallback = handler
     }
 
+    @OptIn(UnstableApi::class)
     fun attachToSession(audioSessionId: Int) {
         if (audioSessionId == C.AUDIO_SESSION_ID_UNSET || audioSessionId <= 0) return
         if (_hardwareState.value.audioSessionId == audioSessionId && equalizer != null) {

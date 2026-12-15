@@ -703,6 +703,8 @@ data class LuminaSettingsSnapshot(
     val libraryPrefs: LibraryPreferences = LibraryPreferences(),
     val actionBar: PlaybackActionBarConfig = PlaybackActionBarConfig(),
     val gestures: GesturePreferencesConfig = GesturePreferencesConfig(),
+    val videoPlayerCustomization: VideoPlayerCustomizationConfig = VideoPlayerCustomizationConfig(),
+    val startupAnimation: StartupAnimationConfig = StartupAnimationConfig(),
     val openSubtitlesApiKey: String = "",
     val driveAccountEmail: String = ""
 )

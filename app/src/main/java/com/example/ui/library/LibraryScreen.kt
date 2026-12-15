@@ -104,7 +104,8 @@ fun LibraryScreen(
     val videos by viewModel.filteredVideos.collectAsStateWithLifecycle()
     val folders by viewModel.videoFolders.collectAsStateWithLifecycle()
     val permissions by viewModel.permissionsState.collectAsStateWithLifecycle()
-    val isScanning by viewModel.isScanning.collectAsStateWithLifecycle()
+    val syncStatus by viewModel.syncStatus.collectAsStateWithLifecycle()
+    val isScanning = syncStatus.isSyncing
     val continueWatching by viewModel.continueWatchingCandidate.collectAsStateWithLifecycle()
 
     val listState = rememberLazyListState()
@@ -365,6 +366,7 @@ fun FolderGlassRow(
     val tokens = LocalGlassTokens.current
     GlassSurface(
         modifier = modifier.fillMaxWidth(),
+        enableShadow = false,
         onClick = onClick
     ) {
         Row(
@@ -481,6 +483,8 @@ private fun ContinueWatchingGlassButton(
                     SubcomposeAsyncImage(
                         model = ImageRequest.Builder(context)
                             .data(Uri.parse(candidate.item.contentUri))
+                            .memoryCacheKey("thumb_${candidate.item.mediaKey}")
+                            .diskCacheKey("thumb_${candidate.item.mediaKey}")
                             .videoFramePercent(0.18)
                             .size(200, 120)
                             .crossfade(true)

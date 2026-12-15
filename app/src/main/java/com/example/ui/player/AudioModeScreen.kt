@@ -127,15 +127,9 @@ fun AudioModeScreen(
 
     var speedMenuOpen by remember { mutableStateOf(false) }
     var showEqualizerSheet by remember { mutableStateOf(false) }
-    var draggingProgress by remember { mutableStateOf(false) }
-    var sliderVal by remember { mutableFloatStateOf(0f) }
     val eqConfig by viewModel.audioEffects.config.collectAsStateWithLifecycle()
     val sleepRemainingMs by viewModel.audioEffects.sleepRemainingMs.collectAsStateWithLifecycle()
     val stopAfterTrack by viewModel.audioEffects.stopAfterCurrentTrack.collectAsStateWithLifecycle()
-    val duration = playbackState.durationMs.coerceAtLeast(1L)
-    val currentFraction = if (draggingProgress) sliderVal else {
-        (playbackState.currentPositionMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
-    }
 
     AmbientLightingBackdrop(
         primaryColor = glowPrimary,
@@ -358,32 +352,14 @@ fun AudioModeScreen(
 
                 Spacer(modifier = Modifier.height(18.dp))
 
-                // Progress Scrubber
-                Slider(
-                    value = currentFraction,
-                    onValueChange = {
-                        draggingProgress = true
-                        sliderVal = it
-                    },
-                    onValueChangeFinished = {
-                        viewModel.playback.seekTo((sliderVal * duration).toLong())
-                        draggingProgress = false
-                    },
-                    colors = SliderDefaults.colors(
-                        thumbColor = glowPrimary,
-                        activeTrackColor = glowPrimary,
-                        inactiveTrackColor = tokens.borderGlass
-                    ),
-                    modifier = Modifier.fillMaxWidth()
+                // Isolated Progress Scrubber (recomposes on ticks without touching artwork/backdrop)
+                AudioProgressScrubberSection(
+                    viewModel = viewModel,
+                    fallbackDurationMs = item.durationMs,
+                    glowPrimary = glowPrimary,
+                    inactiveTrackColor = tokens.borderGlass,
+                    timeTextColor = tokens.textSecondary
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    val shownMs = if (draggingProgress) (sliderVal * duration).toLong() else playbackState.currentPositionMs
-                    Text(formatDurationMs(shownMs), style = MaterialTheme.typography.labelMedium, color = tokens.textSecondary)
-                    Text(formatDurationMs(duration), style = MaterialTheme.typography.labelMedium, color = tokens.textSecondary)
-                }
 
                 Spacer(modifier = Modifier.height(18.dp))
 
@@ -453,5 +429,51 @@ fun AudioModeScreen(
             audioEffects = viewModel.audioEffects,
             onDismiss = { showEqualizerSheet = false }
         )
+    }
+}
+
+@Composable
+private fun AudioProgressScrubberSection(
+    viewModel: LuminaViewModel,
+    fallbackDurationMs: Long,
+    glowPrimary: Color,
+    inactiveTrackColor: Color,
+    timeTextColor: Color
+) {
+    val progress by viewModel.playbackProgressState.collectAsStateWithLifecycle()
+    var draggingProgress by remember { mutableStateOf(false) }
+    var sliderVal by remember { mutableFloatStateOf(0f) }
+
+    val duration = progress.durationMs.takeIf { it > 0L } ?: fallbackDurationMs.coerceAtLeast(1L)
+    val currentFraction = if (draggingProgress) {
+        sliderVal
+    } else {
+        (progress.currentPositionMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
+    }
+
+    Slider(
+        value = currentFraction,
+        onValueChange = {
+            draggingProgress = true
+            sliderVal = it
+        },
+        onValueChangeFinished = {
+            viewModel.playback.seekTo((sliderVal * duration).toLong())
+            draggingProgress = false
+        },
+        colors = SliderDefaults.colors(
+            thumbColor = glowPrimary,
+            activeTrackColor = glowPrimary,
+            inactiveTrackColor = inactiveTrackColor
+        ),
+        modifier = Modifier.fillMaxWidth()
+    )
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        val shownMs = if (draggingProgress) (sliderVal * duration).toLong() else progress.currentPositionMs
+        Text(formatDurationMs(shownMs), style = MaterialTheme.typography.labelMedium, color = timeTextColor)
+        Text(formatDurationMs(duration), style = MaterialTheme.typography.labelMedium, color = timeTextColor)
     }
 }

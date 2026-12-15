@@ -9,6 +9,33 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface LuminaDao {
+    // --- Cached Media Catalog ---
+    @Query("SELECT * FROM media_catalog WHERE type = :typeName ORDER BY dateAddedSec DESC")
+    fun observeMediaCatalogByType(typeName: String): Flow<List<MediaCatalogEntity>>
+
+    @Query("SELECT * FROM media_catalog")
+    suspend fun getAllMediaCatalogOnce(): List<MediaCatalogEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertMediaCatalog(items: List<MediaCatalogEntity>)
+
+    @Query("DELETE FROM media_catalog WHERE mediaKey IN (:keys)")
+    suspend fun deleteMediaCatalogByKeys(keys: List<String>)
+
+    @Transaction
+    suspend fun applyCatalogDiff(upserts: List<MediaCatalogEntity>, deleteKeys: List<String>) {
+        if (deleteKeys.isNotEmpty()) {
+            deleteKeys.chunked(400).forEach { chunk ->
+                deleteMediaCatalogByKeys(chunk)
+            }
+        }
+        if (upserts.isNotEmpty()) {
+            upserts.chunked(250).forEach { chunk ->
+                upsertMediaCatalog(chunk)
+            }
+        }
+    }
+
     // --- Media States ---
     @Query("SELECT * FROM media_states")
     fun observeAllMediaStates(): Flow<List<MediaStateEntity>>

@@ -20,7 +20,9 @@ import com.example.domain.model.NavBarConfig
 import com.example.domain.model.PerformancePreferences
 import com.example.domain.model.PlaybackActionBarConfig
 import com.example.domain.model.PlayerPreferences
+import com.example.domain.model.StartupAnimationConfig
 import com.example.domain.model.SubtitleStyleConfig
+import com.example.domain.model.VideoPlayerCustomizationConfig
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -48,6 +50,8 @@ class SettingsRepository(private val context: Context) {
         val LIBRARY_PREFS = stringPreferencesKey("library_prefs_json")
         val ACTION_BAR = stringPreferencesKey("action_bar_json")
         val GESTURES = stringPreferencesKey("gestures_json")
+        val VIDEO_PLAYER_CUSTOM = stringPreferencesKey("video_player_customization_json")
+        val STARTUP_ANIM = stringPreferencesKey("startup_animation_json")
         val LAST_WATCHED = stringPreferencesKey("last_watched_json")
         val OPENSUBTITLES_KEY = stringPreferencesKey("opensubtitles_api_key")
         val DRIVE_EMAIL = stringPreferencesKey("drive_account_email")
@@ -67,6 +71,14 @@ class SettingsRepository(private val context: Context) {
             libraryPrefs = decodeOrDefault(prefs[Keys.LIBRARY_PREFS], LibraryPreferences()),
             actionBar = decodeOrDefault(prefs[Keys.ACTION_BAR], PlaybackActionBarConfig()),
             gestures = decodeOrDefault(prefs[Keys.GESTURES], GesturePreferencesConfig()),
+            videoPlayerCustomization = decodeOrDefault(
+                prefs[Keys.VIDEO_PLAYER_CUSTOM],
+                VideoPlayerCustomizationConfig()
+            ).normalized(),
+            startupAnimation = decodeOrDefault(
+                prefs[Keys.STARTUP_ANIM],
+                StartupAnimationConfig()
+            ),
             openSubtitlesApiKey = prefs[Keys.OPENSUBTITLES_KEY].orEmpty(),
             driveAccountEmail = prefs[Keys.DRIVE_EMAIL].orEmpty()
         )
@@ -130,6 +142,18 @@ class SettingsRepository(private val context: Context) {
         context.luminaDataStore.edit { it[Keys.GESTURES] = json.encodeToString(config) }
     }
 
+    suspend fun updateVideoPlayerCustomization(config: VideoPlayerCustomizationConfig) {
+        context.luminaDataStore.edit {
+            it[Keys.VIDEO_PLAYER_CUSTOM] = json.encodeToString(config.normalized())
+        }
+    }
+
+    suspend fun updateStartupAnimation(config: StartupAnimationConfig) {
+        context.luminaDataStore.edit {
+            it[Keys.STARTUP_ANIM] = json.encodeToString(config)
+        }
+    }
+
     suspend fun updateLastWatched(snapshot: LastWatchedMediaSnapshot) {
         context.luminaDataStore.edit { it[Keys.LAST_WATCHED] = json.encodeToString(snapshot) }
     }
@@ -156,6 +180,8 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.LIBRARY_PREFS] = json.encodeToString(snapshot.libraryPrefs)
             prefs[Keys.ACTION_BAR] = json.encodeToString(snapshot.actionBar)
             prefs[Keys.GESTURES] = json.encodeToString(snapshot.gestures)
+            prefs[Keys.VIDEO_PLAYER_CUSTOM] = json.encodeToString(snapshot.videoPlayerCustomization.normalized())
+            prefs[Keys.STARTUP_ANIM] = json.encodeToString(snapshot.startupAnimation)
             if (snapshot.openSubtitlesApiKey.isNotBlank()) {
                 prefs[Keys.OPENSUBTITLES_KEY] = snapshot.openSubtitlesApiKey
             }

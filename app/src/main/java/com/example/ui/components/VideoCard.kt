@@ -103,13 +103,19 @@ fun VideoMediaCard(
     val (glowPrimary, glowSecondary) = rememberResolvedAmbientColors(extracted, ambientConfig, tokens.config)
     val cardGlowEnabled = ambientConfig.enabled && ambientConfig.libraryCardLighting
 
-    val imageRequest = remember(item.contentUri) {
+    val imageRequest = remember(item.mediaKey, item.contentUri) {
+        val thumbKey = "thumb_${item.mediaKey}"
         ImageRequest.Builder(context)
             .data(Uri.parse(item.contentUri))
+            .memoryCacheKey(thumbKey)
+            .diskCacheKey(thumbKey)
             .videoFramePercent(0.18)
             .size(640, 360)
             .crossfade(true)
             .build()
+    }
+    val metaText = remember(item.mediaKey, item.artist, item.folderName, item.dateAddedSec, libraryPrefs.showDateInfo) {
+        buildYoutubeStyleMeta(item, libraryPrefs)
     }
 
     val latestGestures by rememberUpdatedState(gesturesConfig)
@@ -218,7 +224,8 @@ fun VideoMediaCard(
                     intensity = ambientConfig.intensity * 0.78f,
                     cornerRadius = tokens.cornerRadius
                 ),
-            accentBorderColor = if (cardGlowEnabled) glowPrimary else null
+            accentBorderColor = if (cardGlowEnabled) glowPrimary else null,
+            enableShadow = false
         ) {
             Row(
                 modifier = Modifier
@@ -269,7 +276,7 @@ fun VideoMediaCard(
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = buildYoutubeStyleMeta(item, libraryPrefs),
+                        text = metaText,
                         style = MaterialTheme.typography.bodySmall,
                         color = tokens.textSecondary,
                         maxLines = 1,
@@ -308,7 +315,8 @@ fun VideoMediaCard(
                     intensity = ambientConfig.intensity * 0.80f,
                     cornerRadius = tokens.cornerRadius
                 ),
-            accentBorderColor = if (cardGlowEnabled) glowPrimary else null
+            accentBorderColor = if (cardGlowEnabled) glowPrimary else null,
+            enableShadow = false
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Box(
@@ -379,7 +387,7 @@ fun VideoMediaCard(
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = buildYoutubeStyleMeta(item, libraryPrefs),
+                            text = metaText,
                             style = MaterialTheme.typography.bodySmall,
                             color = tokens.textSecondary,
                             maxLines = 1,
@@ -497,13 +505,16 @@ private fun CardOverflowMenu(
     }
 }
 
+private val CARD_DATE_FORMAT = object : ThreadLocal<SimpleDateFormat>() {
+    override fun initialValue(): SimpleDateFormat = SimpleDateFormat("MMM d, yyyy", Locale.getDefault())
+}
+
 private fun buildYoutubeStyleMeta(item: MediaItemModel, prefs: LibraryPreferences): String {
     val channelOrArtist = item.artist.takeIf { it.isNotBlank() && it != "<unknown>" } ?: item.folderName
     val parts = mutableListOf(channelOrArtist)
     if (prefs.showDateInfo && item.dateAddedSec > 0L) {
-        val dateStr = SimpleDateFormat("MMM d, yyyy", Locale.getDefault())
-            .format(Date(item.dateAddedSec * 1000L))
-        parts.add(dateStr)
+        val dateStr = CARD_DATE_FORMAT.get()?.format(Date(item.dateAddedSec * 1000L)).orEmpty()
+        if (dateStr.isNotEmpty()) parts.add(dateStr)
     }
     return parts.joinToString(" • ")
 }

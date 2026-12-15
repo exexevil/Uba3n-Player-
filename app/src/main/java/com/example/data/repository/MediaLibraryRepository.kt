@@ -6,19 +6,28 @@ import com.example.data.database.LuminaDao
 import com.example.data.database.MediaStateEntity
 import com.example.data.database.PlaylistEntity
 import com.example.data.database.PlaylistItemEntity
+import com.example.data.database.toCatalogEntity
 import com.example.data.mediastore.MediaDeleteResult
 import com.example.data.mediastore.MediaPermissionsState
 import com.example.data.mediastore.MediaStoreRepository
+import com.example.data.sync.MediaCatalogDiff
+import com.example.data.sync.MediaSyncUiStatus
 import com.example.domain.model.GlassThemeConfig
 import com.example.domain.model.MediaItemModel
 import com.example.domain.model.MediaType
 import com.example.domain.model.PlaylistWithItems
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
@@ -27,37 +36,38 @@ class MediaLibraryRepository(
     private val dao: LuminaDao
 ) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val syncMutex = Mutex()
 
-    private val _rawVideos = MutableStateFlow<List<MediaItemModel>>(emptyList())
-    private val _rawAudio = MutableStateFlow<List<MediaItemModel>>(emptyList())
-    private val _pickedExternalItems = MutableStateFlow<List<MediaItemModel>>(emptyList())
     private val _permissionsState = MutableStateFlow(mediaStoreRepository.checkPermissions())
     private val _isScanning = MutableStateFlow(false)
+    private val _syncStatus = MutableStateFlow(MediaSyncUiStatus())
 
     val permissionsState: StateFlow<MediaPermissionsState> = _permissionsState.asStateFlow()
     val isScanning: StateFlow<Boolean> = _isScanning.asStateFlow()
+    val syncStatus: StateFlow<MediaSyncUiStatus> = _syncStatus.asStateFlow()
 
     val mediaStatesFlow: Flow<Map<String, MediaStateEntity>> = dao.observeAllMediaStates()
         .map { list -> list.associateBy { it.mediaKey } }
 
+    // Room-first instant catalog streams merged with live playback/favorite/hidden user state.
     val videosFlow: Flow<List<MediaItemModel>> = combine(
-        _rawVideos,
-        _pickedExternalItems,
+        dao.observeMediaCatalogByType(MediaType.VIDEO.name),
         mediaStatesFlow
-    ) { indexed, picked, states ->
-        val all = (picked.filter { it.type == MediaType.VIDEO } + indexed)
-            .distinctBy { it.mediaKey }
-        all.map { mergeState(it, states[it.mediaKey]) }
+    ) { cached, states ->
+        cached.map { entity ->
+            val model = entity.toDomainModel()
+            mergeState(model, states[model.mediaKey])
+        }
     }
 
     val audioFlow: Flow<List<MediaItemModel>> = combine(
-        _rawAudio,
-        _pickedExternalItems,
+        dao.observeMediaCatalogByType(MediaType.AUDIO.name),
         mediaStatesFlow
-    ) { indexed, picked, states ->
-        val all = (picked.filter { it.type == MediaType.AUDIO } + indexed)
-            .distinctBy { it.mediaKey }
-        all.map { mergeState(it, states[it.mediaKey]) }
+    ) { cached, states ->
+        cached.map { entity ->
+            val model = entity.toDomainModel()
+            mergeState(model, states[model.mediaKey])
+        }
     }
 
     val allMediaFlow: Flow<List<MediaItemModel>> = combine(videosFlow, audioFlow) { v, a -> v + a }
@@ -97,12 +107,57 @@ class MediaLibraryRepository(
         return state
     }
 
-    suspend fun refreshLibrary() {
+    suspend fun refreshLibrary() = syncMutex.withLock {
         _isScanning.value = true
+        _syncStatus.value = _syncStatus.value.copy(isSyncing = true, errorMessage = null)
         try {
-            refreshPermissions()
-            _rawVideos.value = mediaStoreRepository.scanVideos()
-            _rawAudio.value = mediaStoreRepository.scanAudio()
+            val perms = refreshPermissions()
+            val (videos, audio) = coroutineScope {
+                val videoJob = async(Dispatchers.IO) { mediaStoreRepository.scanVideos() }
+                val audioJob = async(Dispatchers.IO) { mediaStoreRepository.scanAudio() }
+                videoJob.await() to audioJob.await()
+            }
+
+            val existingCatalog = withContext(Dispatchers.IO) {
+                dao.getAllMediaCatalogOnce()
+            }
+
+            // Revalidate any previously persisted SAF items; prune only if missing/revoked.
+            val staleSafKeys = withContext(Dispatchers.IO) {
+                existingCatalog
+                    .filter { it.mediaKey.startsWith("saf:") && !mediaStoreRepository.isMediaUriAccessible(it.contentUri) }
+                    .map { it.mediaKey }
+            }
+
+            val nowMs = System.currentTimeMillis()
+            val diff = MediaCatalogDiff.compute(
+                existing = existingCatalog,
+                scanned = videos + audio,
+                hasVideoPermission = perms.hasVideoPermission,
+                hasAudioPermission = perms.hasAudioPermission,
+                nowMs = nowMs
+            )
+
+            val allDeletes = (diff.deleteKeys + staleSafKeys).distinct()
+            if (diff.upserts.isNotEmpty() || allDeletes.isNotEmpty()) {
+                withContext(Dispatchers.IO) {
+                    dao.applyCatalogDiff(diff.upserts, allDeletes)
+                }
+            }
+
+            _syncStatus.value = MediaSyncUiStatus(
+                isSyncing = false,
+                lastSyncedAtMs = nowMs,
+                lastAdded = diff.addedCount,
+                lastUpdated = diff.updatedCount,
+                lastRemoved = allDeletes.size,
+                errorMessage = null
+            )
+        } catch (t: Throwable) {
+            _syncStatus.value = _syncStatus.value.copy(
+                isSyncing = false,
+                errorMessage = t.localizedMessage ?: "Library sync failed."
+            )
         } finally {
             _isScanning.value = false
         }
@@ -110,7 +165,9 @@ class MediaLibraryRepository(
 
     suspend fun importExternalUri(uri: Uri): MediaItemModel? {
         val model = mediaStoreRepository.inspectExternalUri(uri) ?: return null
-        _pickedExternalItems.value = (_pickedExternalItems.value + model).distinctBy { it.mediaKey }
+        withContext(Dispatchers.IO) {
+            dao.upsertMediaCatalog(listOf(model.toCatalogEntity()))
+        }
         val existingState = dao.getMediaState(model.mediaKey)
         return mergeState(model, existingState)
     }
@@ -176,9 +233,9 @@ class MediaLibraryRepository(
     }
 
     suspend fun onMediaDeletedConfirmed(item: MediaItemModel) {
-        _rawVideos.value = _rawVideos.value.filterNot { it.mediaKey == item.mediaKey }
-        _rawAudio.value = _rawAudio.value.filterNot { it.mediaKey == item.mediaKey }
-        _pickedExternalItems.value = _pickedExternalItems.value.filterNot { it.mediaKey == item.mediaKey }
+        withContext(Dispatchers.IO) {
+            dao.deleteMediaCatalogByKeys(listOf(item.mediaKey))
+        }
         setHidden(item.mediaKey, true)
     }
 

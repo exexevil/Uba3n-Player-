@@ -73,7 +73,6 @@ class MediaStoreRepository(private val context: Context) {
         val resolver = context.contentResolver
         resolver.registerContentObserver(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, observer)
         resolver.registerContentObserver(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, true, observer)
-        trySend(Unit)
         awaitClose {
             resolver.unregisterContentObserver(observer)
         }

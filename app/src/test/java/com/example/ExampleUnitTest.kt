@@ -1,5 +1,7 @@
 package com.example
 
+import com.example.data.database.toCatalogEntity
+import com.example.data.sync.MediaCatalogDiff
 import com.example.domain.model.AnimationQuality
 import com.example.domain.model.AppIconVariant
 import com.example.domain.model.AudioMiniPlayerPreset
@@ -27,8 +29,17 @@ import com.example.domain.model.PerformancePreferences
 import com.example.domain.model.PipAspectRatioOption
 import com.example.domain.model.PlaybackActionBarConfig
 import com.example.domain.model.PlaybackActionId
+import com.example.domain.model.PlayerButtonShape
+import com.example.domain.model.PlayerButtonStyleConfig
+import com.example.domain.model.PlayerControlZone
 import com.example.domain.model.PlayerOrientationMode
 import com.example.domain.model.PlayerPreferences
+import com.example.domain.model.PlayerSeekBarStyleConfig
+import com.example.domain.model.StartupAnimationConfig
+import com.example.domain.model.StartupAnimationStyle
+import com.example.domain.model.VideoPlayerActionId
+import com.example.domain.model.VideoPlayerActionRegistry
+import com.example.domain.model.VideoPlayerCustomizationConfig
 import com.example.domain.model.formatDurationMs
 import com.example.domain.model.formatFileSize
 import com.example.gestures.effectiveSwipeDistancePx
@@ -442,5 +453,100 @@ class ExampleUnitTest {
         assertEquals(0.5f, item.progressFraction, 0.01f)
         assertEquals("0:00", formatDurationMs(0L))
         assertEquals("512 B", formatFileSize(512L))
+    }
+
+    @Test
+    fun videoPlayerCustomization_supportsAllActionsZonesReorderingSpeedPresetsAndBackup() {
+        val base = VideoPlayerCustomizationConfig()
+        assertEquals(1300L, base.autoHide.delayMs)
+        assertEquals(VideoPlayerActionId.entries.size, base.normalized().actions.size)
+        assertEquals(18, VideoPlayerActionRegistry.allActionIds.size)
+
+        val moved = base
+            .withMovedToZone(VideoPlayerActionId.SHUFFLE, PlayerControlZone.RIGHT_SIDE)
+            .withUpdatedItem(VideoPlayerActionId.SHUFFLE) { it.copy(visible = true, enabled = true) }
+        val rightActions = moved.actionsFor(PlayerControlZone.RIGHT_SIDE, isFullscreen = false)
+        assertTrue(rightActions.any { it.id == VideoPlayerActionId.SHUFFLE })
+
+        val reordered = moved.withReorderedInZone(PlayerControlZone.CENTER, VideoPlayerActionId.NEXT, -2)
+        val centerIds = reordered.actionsFor(PlayerControlZone.CENTER, isFullscreen = false).map { it.id }
+        assertTrue(centerIds.indexOf(VideoPlayerActionId.NEXT) < centerIds.indexOf(VideoPlayerActionId.SEEK_FORWARD))
+
+        val styled = reordered.copy(
+            buttonStyle = PlayerButtonStyleConfig(shape = PlayerButtonShape.ROUNDED_SQUARE, buttonSizeDp = 46f),
+            seekBarStyle = PlayerSeekBarStyleConfig(trackThicknessDp = 7f, showTimeLabels = true),
+            speedPresets = listOf(2.5f, 0.25f, 1.0f, 1.0f),
+            showVideoTitleInTopBar = false
+        )
+        assertEquals(listOf(0.25f, 1.0f, 2.5f), styled.resolvedSpeedPresets())
+
+        val snapshot = LuminaSettingsSnapshot(
+            videoPlayerCustomization = styled,
+            startupAnimation = StartupAnimationConfig(enabled = false, style = StartupAnimationStyle.CRIMSON_PULSE)
+        )
+        val encoded = json.encodeToString(LuminaBackupV1(settings = snapshot))
+        val decoded = json.decodeFromString<LuminaBackupV1>(encoded)
+        assertEquals(PlayerButtonShape.ROUNDED_SQUARE, decoded.settings.videoPlayerCustomization.buttonStyle.shape)
+        assertEquals(7f, decoded.settings.videoPlayerCustomization.seekBarStyle.trackThicknessDp, 0.01f)
+        assertFalse(decoded.settings.videoPlayerCustomization.showVideoTitleInTopBar)
+        assertFalse(decoded.settings.startupAnimation.enabled)
+        assertEquals(StartupAnimationStyle.CRIMSON_PULSE, decoded.settings.startupAnimation.style)
+    }
+
+    @Test
+    fun mediaCatalogDiff_incrementalSyncPreservesSafAndUnpermittedTypes() {
+        val v1 = MediaItemModel(
+            id = 1L,
+            mediaKey = "video:1",
+            contentUri = "content://media/external/video/media/1",
+            type = MediaType.VIDEO,
+            title = "Clip One",
+            displayName = "clip1.mp4",
+            sizeBytes = 1024L,
+            durationMs = 15_000L
+        )
+        val v2 = v1.copy(id = 2L, mediaKey = "video:2", contentUri = "content://media/external/video/media/2", title = "Clip Two")
+        val a1 = MediaItemModel(
+            id = 10L,
+            mediaKey = "audio:10",
+            contentUri = "content://media/external/audio/media/10",
+            type = MediaType.AUDIO,
+            title = "Track Ten",
+            displayName = "track10.mp3"
+        )
+        val saf = v1.copy(id = 99L, mediaKey = "saf:content://doc/99", contentUri = "content://doc/99", title = "Picked File")
+
+        val initialDiff = MediaCatalogDiff.compute(
+            existing = emptyList(),
+            scanned = listOf(v1, a1),
+            hasVideoPermission = true,
+            hasAudioPermission = true
+        )
+        assertEquals(2, initialDiff.addedCount)
+        assertEquals(0, initialDiff.removedCount)
+
+        val existingEntities = listOf(v1.toCatalogEntity(), v2.toCatalogEntity(), a1.toCatalogEntity(), saf.toCatalogEntity())
+
+        // No-op re-scan produces zero writes
+        val noop = MediaCatalogDiff.compute(
+            existing = existingEntities,
+            scanned = listOf(v1, v2, a1),
+            hasVideoPermission = true,
+            hasAudioPermission = true
+        )
+        assertFalse(noop.hasChanges)
+
+        // Update v1 title, remove v2, deny audio permission (so a1 is NOT deleted!), saf is preserved
+        val v1Edited = v1.copy(title = "Clip One Renamed")
+        val incremental = MediaCatalogDiff.compute(
+            existing = existingEntities,
+            scanned = listOf(v1Edited),
+            hasVideoPermission = true,
+            hasAudioPermission = false
+        )
+        assertEquals(0, incremental.addedCount)
+        assertEquals(1, incremental.updatedCount)
+        assertEquals(listOf("video:2"), incremental.deleteKeys)
+        assertEquals("Clip One Renamed", incremental.upserts.single().title)
     }
 }

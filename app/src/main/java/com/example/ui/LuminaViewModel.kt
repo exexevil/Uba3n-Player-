@@ -13,6 +13,8 @@ import com.example.backup.DriveAuthOutcome
 import com.example.backup.LocalBackupFileInfo
 import com.example.data.mediastore.MediaDeleteResult
 import com.example.data.mediastore.MediaPermissionsState
+import com.example.data.sync.MediaSyncUiStatus
+import com.example.data.sync.MediaSyncWorker
 import com.example.domain.model.AmbientLightingConfig
 import com.example.domain.model.AppIconVariant
 import com.example.domain.model.AudioAlbumGroup
@@ -37,12 +39,15 @@ import com.example.domain.model.PerformancePreferences
 import com.example.domain.model.PlaybackActionBarConfig
 import com.example.domain.model.PlayerPreferences
 import com.example.domain.model.PlaylistWithItems
+import com.example.domain.model.StartupAnimationConfig
 import com.example.domain.model.SubtitleCue
 import com.example.domain.model.SubtitleOption
 import com.example.domain.model.SubtitleSourceType
 import com.example.domain.model.SubtitleStyleConfig
+import com.example.domain.model.VideoPlayerCustomizationConfig
 import com.example.playback.AudioEffectsController
 import com.example.playback.PlaybackController
+import com.example.playback.PlaybackProgressState
 import com.example.playback.PlaybackUiState
 import com.example.subtitles.OnlineSubtitleSearchResult
 import com.example.ui.components.LuminaTab
@@ -148,8 +153,10 @@ class LuminaViewModel(application: Application) : AndroidViewModel(application) 
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LuminaSettingsSnapshot())
 
     val playbackState: StateFlow<PlaybackUiState> = playback.state
+    val playbackProgressState: StateFlow<PlaybackProgressState> = playback.progressState
     val permissionsState: StateFlow<MediaPermissionsState> = libraryRepo.permissionsState
     val isScanning: StateFlow<Boolean> = libraryRepo.isScanning
+    val syncStatus: StateFlow<MediaSyncUiStatus> = libraryRepo.syncStatus
 
     val allVideos: StateFlow<List<MediaItemModel>> = libraryRepo.videosFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -370,6 +377,10 @@ class LuminaViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             libraryRepo.refreshLibrary()
         }
+    }
+
+    fun scheduleBackgroundSync() {
+        MediaSyncWorker.enqueue(app)
     }
 
     fun selectTab(tab: LuminaTab) {
@@ -806,6 +817,18 @@ class LuminaViewModel(application: Application) : AndroidViewModel(application) 
 
     fun updateActionBar(config: PlaybackActionBarConfig) {
         viewModelScope.launch { settingsRepo.updateActionBar(config) }
+    }
+
+    fun updateVideoPlayerCustomization(config: VideoPlayerCustomizationConfig) {
+        val normalized = config.normalized()
+        viewModelScope.launch {
+            settingsRepo.updateVideoPlayerCustomization(normalized)
+            showMessage("Video player layout saved.")
+        }
+    }
+
+    fun updateStartupAnimation(config: StartupAnimationConfig) {
+        viewModelScope.launch { settingsRepo.updateStartupAnimation(config) }
     }
 
     fun updateGestures(config: GesturePreferencesConfig) {

@@ -17,6 +17,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.example.domain.model.MediaType
+import com.example.domain.model.PipAspectRatioOption
 import com.example.playback.LuminaPlaybackService
 import com.example.playback.PipController
 import com.example.playback.PlayerDisplayMode
@@ -24,7 +25,21 @@ import com.example.ui.LuminaRootApp
 import com.example.ui.LuminaViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+
+private data class PipParamsKey(
+    val mediaKey: String?,
+    val displayMode: PlayerDisplayMode,
+    val isPlaying: Boolean,
+    val videoWidth: Int,
+    val videoHeight: Int,
+    val pipEnabled: Boolean,
+    val autoEnterPip: Boolean,
+    val pipShowPlayPause: Boolean,
+    val pipShowNextPrev: Boolean,
+    val pipAspectRatio: PipAspectRatioOption
+)
 
 class MainActivity : ComponentActivity() {
 
@@ -45,6 +60,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        val launchedWithDirectIntent = isDirectPlaybackIntent(intent)
         handleIncomingIntent(intent)
 
         val pipFilter = IntentFilter().apply {
@@ -64,31 +80,51 @@ class MainActivity : ComponentActivity() {
                 viewModel.playbackState,
                 viewModel.settings
             ) { pb, settings ->
-                pb to settings.playerPrefs
-            }.collect { (pb, prefs) ->
-                if (pb.displayMode == PlayerDisplayMode.FULL_VIDEO && prefs.pipEnabled) {
-                    PipController.updatePipParams(
-                        activity = this@MainActivity,
-                        playback = pb,
-                        prefs = prefs,
-                        sourceRect = latestVideoSourceRect
-                    )
-                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    PipController.updatePipParams(
-                        activity = this@MainActivity,
-                        playback = pb,
-                        prefs = prefs,
-                        sourceRect = null
-                    )
-                }
+                val prefs = settings.playerPrefs
+                Triple(
+                    PipParamsKey(
+                        mediaKey = pb.currentItem?.mediaKey,
+                        displayMode = pb.displayMode,
+                        isPlaying = pb.isPlaying,
+                        videoWidth = pb.videoWidth,
+                        videoHeight = pb.videoHeight,
+                        pipEnabled = prefs.pipEnabled,
+                        autoEnterPip = prefs.autoEnterPip,
+                        pipShowPlayPause = prefs.pipShowPlayPause,
+                        pipShowNextPrev = prefs.pipShowNextPrev,
+                        pipAspectRatio = prefs.pipAspectRatio
+                    ),
+                    pb,
+                    prefs
+                )
             }
+                .distinctUntilChanged { old, new -> old.first == new.first }
+                .collect { (_, pb, prefs) ->
+                    if (pb.displayMode == PlayerDisplayMode.FULL_VIDEO && prefs.pipEnabled) {
+                        PipController.updatePipParams(
+                            activity = this@MainActivity,
+                            playback = pb,
+                            prefs = prefs,
+                            sourceRect = latestVideoSourceRect
+                        )
+                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        PipController.updatePipParams(
+                            activity = this@MainActivity,
+                            playback = pb,
+                            prefs = prefs,
+                            sourceRect = null
+                        )
+                    }
+                }
         }
 
+        val allowColdStartupAnimation = savedInstanceState == null && !launchedWithDirectIntent
         setContent {
             val pipMode by isInPipModeFlow.collectAsStateWithLifecycle()
             LuminaRootApp(
                 viewModel = viewModel,
                 isInPipMode = pipMode,
+                allowColdStartupAnimation = allowColdStartupAnimation,
                 onEnterPip = { triggerManualPip() },
                 onVideoBoundsChanged = { rect -> latestVideoSourceRect = rect }
             )
@@ -159,6 +195,12 @@ class MainActivity : ComponentActivity() {
             prefs = viewModel.settings.value.playerPrefs,
             sourceRect = latestVideoSourceRect
         )
+    }
+
+    private fun isDirectPlaybackIntent(intent: Intent?): Boolean {
+        if (intent == null) return false
+        return intent.getBooleanExtra(LuminaPlaybackService.EXTRA_OPEN_PLAYER, false) ||
+            (intent.action == Intent.ACTION_VIEW && intent.data != null)
     }
 
     private fun handleIncomingIntent(intent: Intent?) {

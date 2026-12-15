@@ -91,6 +91,7 @@ enum class SettingsDestination(val title: String) {
     AUDIO_MODE("Audio Mode"),
     PIP("Picture-in-Picture"),
     VIDEO_PLAYER("Video Player"),
+    VIDEO_PLAYER_CONTROLS("Video Player Controls"),
     ACTION_BAR("Playback Action Bar"),
     GESTURES("Gesture Controls"),
     SUBTITLES("Subtitles"),
@@ -177,8 +178,10 @@ fun SettingsScreen(
                 viewModel = viewModel,
                 bottomContentPadding = bottomContentPadding,
                 onOpenGestures = { destination = SettingsDestination.GESTURES },
-                onOpenPip = { destination = SettingsDestination.PIP }
+                onOpenPip = { destination = SettingsDestination.PIP },
+                onOpenControlsCustomizer = { destination = SettingsDestination.VIDEO_PLAYER_CONTROLS }
             )
+            SettingsDestination.VIDEO_PLAYER_CONTROLS -> VideoPlayerCustomizationScreen(viewModel, bottomContentPadding)
             SettingsDestination.ACTION_BAR -> ActionBarCustomizationScreen(viewModel, bottomContentPadding)
             SettingsDestination.GESTURES -> GestureManagerScreen(viewModel, bottomContentPadding)
             SettingsDestination.SUBTITLES -> SubtitleSettingsView(viewModel, bottomContentPadding)
@@ -220,6 +223,7 @@ private fun SettingsHubList(
                 items = listOf(
                     Triple(SettingsDestination.PIP, Icons.Rounded.PictureInPictureAlt, "Native Android PiP auto-enter, remote actions & aspect"),
                     Triple(SettingsDestination.VIDEO_PLAYER, Icons.Rounded.PlayCircle, "Portrait/Landscape default, aspect ratio & speed"),
+                    Triple(SettingsDestination.VIDEO_PLAYER_CONTROLS, Icons.Rounded.Tune, "Overlay buttons, 8 zones, seek bar, speed & auto-hide"),
                     Triple(SettingsDestination.ACTION_BAR, Icons.Rounded.Tune, "Reorder, toggle, glow, blur & pill sizing")
                 )
             ),
@@ -318,7 +322,8 @@ private fun VideoPlayerSettingsView(
     viewModel: LuminaViewModel,
     bottomContentPadding: Dp,
     onOpenGestures: () -> Unit,
-    onOpenPip: () -> Unit
+    onOpenPip: () -> Unit,
+    onOpenControlsCustomizer: () -> Unit
 ) {
     val tokens = LocalGlassTokens.current
     val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -403,6 +408,12 @@ private fun VideoPlayerSettingsView(
             checked = p.keepScreenOn,
             onCheckedChange = { viewModel.updatePlayerPrefs(p.copy(keepScreenOn = it)) }
         )
+
+        OutlinedButton(onClick = onOpenControlsCustomizer, modifier = Modifier.fillMaxWidth()) {
+            Icon(Icons.Rounded.Tune, contentDescription = null)
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("Customize Player Overlay, Buttons & Seek Bar")
+        }
 
         OutlinedButton(onClick = onOpenPip, modifier = Modifier.fillMaxWidth()) {
             Icon(Icons.Rounded.PictureInPictureAlt, contentDescription = null)

@@ -50,6 +50,7 @@ fun GlassSurface(
     transparencyOverride: Float? = null,
     strong: Boolean = false,
     accentBorderColor: Color? = null,
+    enableShadow: Boolean = true,
     onClick: (() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit
 ) {
@@ -81,7 +82,7 @@ fun GlassSurface(
         )
     }
 
-    val elevation = (tokens.config.shadowIntensity * 10f).dp
+    val elevation = if (enableShadow) (tokens.config.shadowIntensity * 10f).dp else 0.dp
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -96,7 +97,7 @@ fun GlassSurface(
                 scaleX = scale
                 scaleY = scale
             }
-            .shadow(elevation = elevation, shape = shape, clip = false)
+            .then(if (elevation > 0.dp) Modifier.shadow(elevation = elevation, shape = shape, clip = false) else Modifier)
             .clip(shape)
             .background(baseFill)
             .background(Brush.verticalGradient(listOf(highlightTop, highlightBottom)))

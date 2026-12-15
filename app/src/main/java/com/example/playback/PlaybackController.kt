@@ -39,6 +39,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicLong
 
 enum class PlayerDisplayMode {
     HIDDEN,
@@ -56,14 +58,19 @@ data class AudioTrackOption(
     val isSelected: Boolean
 )
 
+data class PlaybackProgressState(
+    val currentPositionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val bufferedPositionMs: Long = 0L
+)
+
 data class PlaybackUiState(
     val currentItem: MediaItemModel? = null,
     val queue: List<MediaItemModel> = emptyList(),
     val currentIndex: Int = -1,
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
-    val currentPositionMs: Long = 0L,
-    val durationMs: Long = 0L,
+    val hasRenderedFirstFrame: Boolean = false,
     val videoWidth: Int = 0,
     val videoHeight: Int = 0,
     val playbackSpeed: Float = 1.0f,
@@ -131,10 +138,16 @@ class PlaybackController(
     private val _state = MutableStateFlow(PlaybackUiState())
     val state: StateFlow<PlaybackUiState> = _state.asStateFlow()
 
+    private val _progressState = MutableStateFlow(PlaybackProgressState())
+    val progressState: StateFlow<PlaybackProgressState> = _progressState.asStateFlow()
+
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
+    private var attachedController: MediaController? = null
     private var pendingAction: ((MediaController) -> Unit)? = null
     private var progressJob: Job? = null
+    private var playLaunchJob: Job? = null
+    private val playRequestSeq = AtomicLong(0L)
     private var lastSavedPositionAtMs: Long = 0L
     private var playerPrefs: PlayerPreferences = PlayerPreferences()
     private var originalOrderedPool: List<MediaItemModel> = emptyList()
@@ -180,9 +193,12 @@ class PlaybackController(
     fun disconnect() {
         progressJob?.cancel()
         progressJob = null
+        playLaunchJob?.cancel()
+        playLaunchJob = null
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controllerFuture = null
         controller = null
+        attachedController = null
     }
 
     fun playFromLibrary(
@@ -192,12 +208,8 @@ class PlaybackController(
         openAsAudioMode: Boolean = selected.type == MediaType.AUDIO,
         overrideStartPositionMs: Long? = null
     ) {
-        if (!libraryRepository.isMediaAccessible(selected)) {
-            _state.update {
-                it.copy(errorMessage = "This file could not be opened. It may have been moved or deleted.")
-            }
-            return
-        }
+        val requestId = playRequestSeq.incrementAndGet()
+        playLaunchJob?.cancel()
 
         val cleanPool = eligiblePool
             .filter { !it.isHidden }
@@ -235,11 +247,19 @@ class PlaybackController(
             PlayerOrientationMode.PORTRAIT
         }
 
+        // Optimistically open the player immediately on frame 0 without blocking Main thread on disk IO.
+        _progressState.value = PlaybackProgressState(
+            currentPositionMs = startPosition,
+            durationMs = selected.durationMs,
+            bufferedPositionMs = startPosition
+        )
         _state.update {
             it.copy(
                 currentItem = selected,
                 queue = newQueue,
                 currentIndex = 0,
+                isBuffering = true,
+                hasRenderedFirstFrame = openAsAudioMode,
                 shuffleEnabled = smartShuffle,
                 displayMode = if (openAsAudioMode) PlayerDisplayMode.AUDIO_MODE else PlayerDisplayMode.FULL_VIDEO,
                 preferAudioModeOnExpand = openAsAudioMode,
@@ -248,36 +268,48 @@ class PlaybackController(
                 isFullscreen = false,
                 orientationMode = initialOrientation,
                 errorMessage = null,
-                durationMs = selected.durationMs,
                 videoWidth = selected.width,
-                videoHeight = selected.height,
-                currentPositionMs = startPosition
+                videoHeight = selected.height
             )
         }
 
-        withController { mc ->
-            val mediaItems = newQueue.map { toMedia3Item(it) }
-            mc.setMediaItems(mediaItems, 0, startPosition)
-            mc.repeatMode = _state.value.repeatMode
-            mc.shuffleModeEnabled = false
-            mc.playbackParameters = PlaybackParameters(_state.value.playbackSpeed)
-            mc.prepare()
-            mc.play()
-        }
+        playLaunchJob = scope.launch {
+            val accessible = withContext(Dispatchers.IO) {
+                libraryRepository.isMediaAccessible(selected)
+            }
+            if (playRequestSeq.get() != requestId) return@launch
+            if (!accessible) {
+                _state.update {
+                    it.copy(
+                        isBuffering = false,
+                        isPlaying = false,
+                        displayMode = PlayerDisplayMode.HIDDEN,
+                        currentItem = null,
+                        errorMessage = "This file could not be opened. It may have been moved or deleted."
+                    )
+                }
+                return@launch
+            }
 
-        scope.launch {
-            libraryRepository.updatePlaybackProgress(selected.mediaKey, startPosition, markPlayed = true)
-            saveLastWatchedSnapshot(selected, startPosition)
+            withController { mc ->
+                if (playRequestSeq.get() != requestId) return@withController
+                val mediaItems = newQueue.map { toMedia3Item(it) }
+                mc.setMediaItems(mediaItems, 0, startPosition)
+                mc.repeatMode = _state.value.repeatMode
+                mc.shuffleModeEnabled = false
+                mc.playbackParameters = PlaybackParameters(_state.value.playbackSpeed)
+                mc.prepare()
+                mc.play()
+            }
+
+            withContext(Dispatchers.IO) {
+                libraryRepository.updatePlaybackProgress(selected.mediaKey, startPosition, markPlayed = true)
+                saveLastWatchedSnapshot(selected, startPosition)
+            }
         }
     }
 
     fun playRecommendation(item: MediaItemModel, fallbackPool: List<MediaItemModel>) {
-        if (!libraryRepository.isMediaAccessible(item)) {
-            _state.update {
-                it.copy(errorMessage = "This video could not be opened. It may have been moved or deleted.")
-            }
-            return
-        }
         val queue = _state.value.queue
         val existingIdx = queue.indexOfFirst { it.mediaKey == item.mediaKey }
         if (existingIdx >= 0) {
@@ -297,18 +329,22 @@ class PlaybackController(
         startIndex: Int = 0,
         shuffle: Boolean = false
     ) {
-        val valid = items.filter { libraryRepository.isMediaAccessible(it) }.distinctBy { it.mediaKey }
-        if (valid.isEmpty()) {
-            _state.update { it.copy(errorMessage = "No playable files available in this playlist.") }
-            return
+        scope.launch {
+            val valid = withContext(Dispatchers.IO) {
+                items.filter { libraryRepository.isMediaAccessible(it) }.distinctBy { it.mediaKey }
+            }
+            if (valid.isEmpty()) {
+                _state.update { it.copy(errorMessage = "No playable files available in this playlist.") }
+                return@launch
+            }
+            val first = valid.getOrElse(startIndex) { valid.first() }
+            playFromLibrary(
+                selected = first,
+                eligiblePool = valid,
+                smartShuffle = shuffle,
+                openAsAudioMode = first.type == MediaType.AUDIO
+            )
         }
-        val first = valid.getOrElse(startIndex) { valid.first() }
-        playFromLibrary(
-            selected = first,
-            eligiblePool = valid,
-            smartShuffle = shuffle,
-            openAsAudioMode = first.type == MediaType.AUDIO
-        )
     }
 
     fun togglePlayPause() {
@@ -319,17 +355,23 @@ class PlaybackController(
 
     fun seekTo(positionMs: Long) {
         withController { mc ->
-            val clamped = positionMs.coerceIn(0L, mc.duration.coerceAtLeast(0L))
+            val maxDur = mc.duration.takeIf { it > 0L }
+                ?: _progressState.value.durationMs.takeIf { it > 0L }
+                ?: Long.MAX_VALUE
+            val clamped = positionMs.coerceIn(0L, maxDur)
             mc.seekTo(clamped)
-            _state.update { it.copy(currentPositionMs = clamped) }
+            _progressState.update { it.copy(currentPositionMs = clamped) }
         }
     }
 
     fun seekBy(deltaMs: Long) {
         withController { mc ->
-            val target = (mc.currentPosition + deltaMs).coerceIn(0L, mc.duration.coerceAtLeast(Long.MAX_VALUE))
+            val maxDur = mc.duration.takeIf { it > 0L }
+                ?: _progressState.value.durationMs.takeIf { it > 0L }
+                ?: Long.MAX_VALUE
+            val target = (mc.currentPosition + deltaMs).coerceIn(0L, maxDur)
             mc.seekTo(target)
-            _state.update { it.copy(currentPositionMs = target) }
+            _progressState.update { it.copy(currentPositionMs = target) }
         }
     }
 
@@ -349,11 +391,13 @@ class PlaybackController(
         withController { mc ->
             if (mc.currentPosition > 3500L) {
                 mc.seekTo(0L)
+                _progressState.update { it.copy(currentPositionMs = 0L) }
             } else if (mc.hasPreviousMediaItem()) {
                 mc.seekToPreviousMediaItem()
                 mc.play()
             } else {
                 mc.seekTo(0L)
+                _progressState.update { it.copy(currentPositionMs = 0L) }
             }
         }
     }
@@ -400,7 +444,6 @@ class PlaybackController(
 
         _state.update { it.copy(shuffleEnabled = nextShuffle, queue = updatedQueue) }
         withController { mc ->
-            // Keep current item untouched; replace only upcoming items after current index
             if (mc.mediaItemCount > idx + 1) {
                 mc.removeMediaItems(idx + 1, mc.mediaItemCount)
             }
@@ -463,7 +506,8 @@ class PlaybackController(
                 it.copy(
                     queue = queue,
                     currentIndex = newCurrent,
-                    currentItem = queue.getOrNull(newCurrent)
+                    currentItem = queue.getOrNull(newCurrent),
+                    hasRenderedFirstFrame = false
                 )
             }
             withController { mc ->
@@ -499,7 +543,18 @@ class PlaybackController(
     fun jumpToQueueIndex(index: Int) {
         val queue = _state.value.queue
         if (index !in queue.indices) return
-        _state.update { it.copy(currentIndex = index, currentItem = queue[index]) }
+        val target = queue[index]
+        _progressState.value = PlaybackProgressState(0L, target.durationMs, 0L)
+        _state.update {
+            it.copy(
+                currentIndex = index,
+                currentItem = target,
+                isBuffering = true,
+                hasRenderedFirstFrame = target.type == MediaType.AUDIO,
+                videoWidth = target.width,
+                videoHeight = target.height
+            )
+        }
         withController { mc ->
             mc.seekTo(index, 0L)
             mc.play()
@@ -508,18 +563,21 @@ class PlaybackController(
 
     fun clearQueue() {
         persistCurrentPositionNow()
+        playRequestSeq.incrementAndGet()
+        playLaunchJob?.cancel()
         withController { mc ->
             mc.stop()
             mc.clearMediaItems()
         }
+        _progressState.value = PlaybackProgressState()
         _state.update {
             it.copy(
                 currentItem = null,
                 queue = emptyList(),
                 currentIndex = -1,
                 isPlaying = false,
-                currentPositionMs = 0L,
-                durationMs = 0L,
+                isBuffering = false,
+                hasRenderedFirstFrame = false,
                 displayMode = PlayerDisplayMode.HIDDEN,
                 isFullscreen = false,
                 orientationMode = PlayerOrientationMode.PORTRAIT
@@ -698,7 +756,11 @@ class PlaybackController(
         _state.update { state ->
             val updatedCurrent = state.currentItem?.let { byKey[it.mediaKey] ?: it }
             val updatedQueue = state.queue.map { byKey[it.mediaKey] ?: it }
-            state.copy(currentItem = updatedCurrent, queue = updatedQueue)
+            if (updatedCurrent == state.currentItem && updatedQueue == state.queue) {
+                state
+            } else {
+                state.copy(currentItem = updatedCurrent, queue = updatedQueue)
+            }
         }
     }
 
@@ -733,6 +795,8 @@ class PlaybackController(
     }
 
     private fun attachPlayerListener(mc: MediaController) {
+        if (attachedController === mc) return
+        attachedController = mc
         mc.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 _state.update { it.copy(isPlaying = isPlaying) }
@@ -741,12 +805,27 @@ class PlaybackController(
                 }
             }
 
+            override fun onRenderedFirstFrame() {
+                _state.update { it.copy(hasRenderedFirstFrame = true, isBuffering = false) }
+            }
+
             override fun onPlaybackStateChanged(playbackState: Int) {
                 val buffering = playbackState == Player.STATE_BUFFERING
+                val dur = mc.duration.takeIf { d -> d > 0L } ?: _progressState.value.durationMs
+                val pos = mc.currentPosition.coerceAtLeast(0L)
+                _progressState.update {
+                    it.copy(
+                        currentPositionMs = pos,
+                        durationMs = dur,
+                        bufferedPositionMs = mc.bufferedPosition.coerceAtLeast(0L)
+                    )
+                }
                 _state.update {
+                    val markReadyAudio = playbackState == Player.STATE_READY &&
+                        (it.currentItem?.type == MediaType.AUDIO || it.displayMode == PlayerDisplayMode.AUDIO_MODE)
                     it.copy(
                         isBuffering = buffering,
-                        durationMs = mc.duration.takeIf { d -> d > 0L } ?: it.durationMs
+                        hasRenderedFirstFrame = it.hasRenderedFirstFrame || markReadyAudio
                     )
                 }
                 if (playbackState == Player.STATE_ENDED) {
@@ -756,23 +835,33 @@ class PlaybackController(
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 val mediaId = mediaItem?.mediaId ?: return
+                val current = _state.value.currentItem
                 val queue = _state.value.queue
                 val idx = queue.indexOfFirst { it.mediaKey == mediaId }
                 if (idx >= 0) {
                     val item = queue[idx]
+                    val isDifferent = current?.mediaKey != item.mediaKey
+                    val pos = mc.currentPosition.coerceAtLeast(0L)
+                    val dur = mc.duration.takeIf { it > 0L } ?: item.durationMs
+                    _progressState.value = PlaybackProgressState(
+                        currentPositionMs = pos,
+                        durationMs = dur,
+                        bufferedPositionMs = mc.bufferedPosition.coerceAtLeast(0L)
+                    )
                     _state.update {
                         it.copy(
                             currentIndex = idx,
                             currentItem = item,
-                            durationMs = item.durationMs,
+                            hasRenderedFirstFrame = if (isDifferent) item.type == MediaType.AUDIO else it.hasRenderedFirstFrame,
                             videoWidth = item.width,
-                            videoHeight = item.height,
-                            currentPositionMs = mc.currentPosition.coerceAtLeast(0L)
+                            videoHeight = item.height
                         )
                     }
-                    scope.launch {
-                        libraryRepository.updatePlaybackProgress(item.mediaKey, 0L, markPlayed = true)
-                        saveLastWatchedSnapshot(item, 0L)
+                    if (isDifferent) {
+                        scope.launch(Dispatchers.IO) {
+                            libraryRepository.updatePlaybackProgress(item.mediaKey, 0L, markPlayed = true)
+                            saveLastWatchedSnapshot(item, 0L)
+                        }
                     }
                 }
             }
@@ -854,19 +943,27 @@ class PlaybackController(
             }
         }
         _state.update {
-            it.copy(
-                audioTracks = audioList,
-                embeddedSubtitles = textList
-            )
+            if (it.audioTracks == audioList && it.embeddedSubtitles == textList) {
+                it
+            } else {
+                it.copy(
+                    audioTracks = audioList,
+                    embeddedSubtitles = textList
+                )
+            }
         }
     }
 
     private fun syncFromPlayer(mc: MediaController) {
+        val dur = mc.duration.takeIf { d -> d > 0L } ?: _progressState.value.durationMs
+        _progressState.value = PlaybackProgressState(
+            currentPositionMs = mc.currentPosition.coerceAtLeast(0L),
+            durationMs = dur,
+            bufferedPositionMs = mc.bufferedPosition.coerceAtLeast(0L)
+        )
         _state.update {
             it.copy(
                 isPlaying = mc.isPlaying,
-                currentPositionMs = mc.currentPosition.coerceAtLeast(0L),
-                durationMs = mc.duration.takeIf { d -> d > 0L } ?: it.durationMs,
                 playbackSpeed = mc.playbackParameters.speed,
                 repeatMode = mc.repeatMode
             )
@@ -876,18 +973,25 @@ class PlaybackController(
 
     private fun startProgressLoop() {
         progressJob?.cancel()
-        progressJob = scope.launch(Dispatchers.Main) {
+        progressJob = scope.launch(Dispatchers.Main.immediate) {
             while (isActive) {
                 val mc = controller
-                if (mc != null && _state.value.currentItem != null) {
+                val ui = _state.value
+                val isVisible = ui.displayMode != PlayerDisplayMode.HIDDEN
+                if (mc != null && ui.currentItem != null) {
                     val pos = mc.currentPosition.coerceAtLeast(0L)
-                    val dur = mc.duration.takeIf { d -> d > 0L } ?: _state.value.durationMs
-                    _state.update {
-                        it.copy(
+                    val dur = mc.duration.takeIf { d -> d > 0L } ?: _progressState.value.durationMs
+                    val buf = mc.bufferedPosition.coerceAtLeast(0L)
+                    val prev = _progressState.value
+                    if (prev.currentPositionMs != pos || prev.durationMs != dur || prev.bufferedPositionMs != buf) {
+                        _progressState.value = PlaybackProgressState(
                             currentPositionMs = pos,
                             durationMs = dur,
-                            isPlaying = mc.isPlaying
+                            bufferedPositionMs = buf
                         )
+                    }
+                    if (ui.isPlaying != mc.isPlaying) {
+                        _state.update { it.copy(isPlaying = mc.isPlaying) }
                     }
                     val now = System.currentTimeMillis()
                     if (mc.isPlaying && now - lastSavedPositionAtMs > 5000L) {
@@ -895,20 +999,25 @@ class PlaybackController(
                         persistPositionForCurrent(pos)
                     }
                 }
-                delay(450L)
+                val delayMs = when {
+                    mc != null && mc.isPlaying && isVisible -> 160L
+                    mc != null && mc.isPlaying -> 450L
+                    else -> 650L
+                }
+                delay(delayMs)
             }
         }
     }
 
     private fun persistCurrentPositionNow() {
-        val pos = controller?.currentPosition?.coerceAtLeast(0L) ?: _state.value.currentPositionMs
+        val pos = controller?.currentPosition?.coerceAtLeast(0L) ?: _progressState.value.currentPositionMs
         persistPositionForCurrent(pos)
     }
 
     private fun persistPositionForCurrent(pos: Long) {
         val current = _state.value.currentItem ?: return
-        val dur = _state.value.durationMs.takeIf { it > 0L } ?: current.durationMs
-        scope.launch {
+        val dur = _progressState.value.durationMs.takeIf { it > 0L } ?: current.durationMs
+        scope.launch(Dispatchers.IO) {
             libraryRepository.updatePlaybackProgress(current.mediaKey, pos, markPlayed = false)
             saveLastWatchedSnapshot(current.copy(durationMs = dur), pos)
         }

@@ -1,6 +1,7 @@
 package com.example.ui.settings
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -13,7 +14,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.Icon
@@ -23,6 +26,9 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -30,12 +36,17 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.domain.model.AnimationQuality
 import com.example.domain.model.PerformancePreferences
 import com.example.domain.model.PipAspectRatioOption
+import com.example.domain.model.StartupAnimationConfig
+import com.example.domain.model.StartupAnimationStyle
 import com.example.playback.PipController
 import com.example.ui.LuminaViewModel
+import com.example.ui.components.DiabloStartupOverlay
 import com.example.ui.components.GlassChip
 import com.example.ui.components.GlassSurface
 import com.example.ui.theme.LocalGlassTokens
@@ -166,6 +177,8 @@ fun PerformanceSettingsView(
     val tokens = LocalGlassTokens.current
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val perf = settings.performance
+    val startup = settings.startupAnimation
+    var previewStartupOpen by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -192,10 +205,55 @@ fun PerformanceSettingsView(
                         color = tokens.textPrimary
                     )
                     Text(
-                        text = "Tune UI transition timing, GPU ambient intensity cap, and cached thumbnail limits.",
+                        text = "Tune UI transition timing, GPU ambient intensity cap, and cold-start branding.",
                         style = MaterialTheme.typography.bodySmall,
                         color = tokens.textSecondary
                     )
+                }
+            }
+        }
+
+        // DIABLO Cold-Start Animation Controls + Interactive Preview
+        GlassSurface(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = tokens.primaryAccent)
+                    Text(
+                        text = "𝑫𝒊𝒂𝒃𝒍𝒐 Startup Animation",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = tokens.textPrimary
+                    )
+                }
+                SettingsToggleCard(
+                    title = "Enable Cold-Launch Entrance",
+                    subtitle = "Show quick obsidian crimson emblem only on cold launch (~1.0s, tap to skip)",
+                    checked = startup.enabled,
+                    onCheckedChange = { viewModel.updateStartupAnimation(startup.copy(enabled = it)) }
+                )
+                Text("Animation Style", style = MaterialTheme.typography.labelLarge, color = tokens.textPrimary)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StartupAnimationStyle.entries.forEach { style ->
+                        GlassChip(
+                            label = style.displayName,
+                            selected = startup.style == style,
+                            onClick = { viewModel.updateStartupAnimation(startup.copy(style = style)) },
+                            testTag = "startup_style_${style.name.lowercase()}"
+                        )
+                    }
+                }
+                OutlinedButton(
+                    onClick = { previewStartupOpen = true },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("preview_startup_animation_btn")
+                ) {
+                    Icon(Icons.Rounded.PlayArrow, contentDescription = null)
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Preview Startup Animation")
                 }
             }
         }
@@ -255,13 +313,28 @@ fun PerformanceSettingsView(
         OutlinedButton(
             onClick = {
                 viewModel.updatePerformance(PerformancePreferences())
-                viewModel.showMessage("Performance settings reset to Ultra Smooth.")
+                viewModel.updateStartupAnimation(StartupAnimationConfig())
+                viewModel.showMessage("Performance & startup settings reset to defaults.")
             },
             modifier = Modifier.fillMaxWidth()
         ) {
             Icon(Icons.Rounded.RestartAlt, contentDescription = null)
             Spacer(modifier = Modifier.width(6.dp))
             Text("Reset Performance Defaults")
+        }
+    }
+
+    if (previewStartupOpen) {
+        Dialog(
+            onDismissRequest = { previewStartupOpen = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                DiabloStartupOverlay(
+                    config = startup.copy(enabled = true),
+                    onFinished = { previewStartupOpen = false }
+                )
+            }
         }
     }
 }

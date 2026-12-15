@@ -54,10 +54,18 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ambient.AmbientPalette
 import com.example.ambient.rememberMediaAmbientPalette
 import com.example.ambient.rememberResolvedAmbientColors
+import com.example.ambient.AmbientColorEngine
+import com.example.domain.model.AmbientLightingConfig
+import com.example.domain.model.GesturePreferencesConfig
+import com.example.domain.model.AudioModePreferences
+import com.example.domain.model.MediaItemModel
 import com.example.domain.model.MediaType
+import com.example.playback.PlaybackProgressState
 import com.example.playback.PlayerDisplayMode
 import com.example.ui.audio.AudioScreen
 import com.example.ui.components.AddToPlaylistDialog
+import com.example.ui.components.DiabloStartupOverlay
+import com.example.ui.components.DiabloStartupSessionGate
 import com.example.ui.components.FloatingGlassNavBar
 import com.example.ui.components.GlassNavigationRail
 import com.example.ui.components.GlassPillButton
@@ -76,12 +84,14 @@ import com.example.ui.settings.SettingsScreen
 import com.example.ui.theme.LocalGlassTokens
 import com.example.ui.theme.LuminaTheme
 import com.example.ui.videos.VideosScreen
+import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.roundToInt
 
 @Composable
 fun LuminaRootApp(
     viewModel: LuminaViewModel,
     isInPipMode: Boolean = false,
+    allowColdStartupAnimation: Boolean = true,
     onEnterPip: () -> Unit = {},
     onVideoBoundsChanged: (Rect) -> Unit = {}
 ) {
@@ -102,6 +112,13 @@ fun LuminaRootApp(
     var showSubtitleSheet by remember { mutableStateOf(false) }
     var requestedPermissionsOnLaunch by remember { mutableStateOf(false) }
     var requestedSettingsDest by remember { mutableStateOf<SettingsDestination?>(null) }
+    var showColdStartupOverlay by remember {
+        val shouldShow = allowColdStartupAnimation &&
+            !DiabloStartupSessionGate.hasPlayedColdStart &&
+            settings.startupAnimation.enabled
+        if (shouldShow) DiabloStartupSessionGate.hasPlayedColdStart = true
+        mutableStateOf(shouldShow)
+    }
 
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -141,7 +158,7 @@ fun LuminaRootApp(
                 }
             )
         } else if (settings.libraryPrefs.autoScanOnLaunch) {
-            viewModel.refreshLibrary()
+            viewModel.scheduleBackgroundSync()
         }
     }
 
@@ -338,11 +355,10 @@ fun LuminaRootApp(
                         ) {
                             playbackState.currentItem?.let { current ->
                                 Column {
-                                    AudioMiniPlayer(
+                                    AudioMiniPlayerDock(
                                         item = current,
                                         isPlaying = playbackState.isPlaying,
-                                        positionMs = playbackState.currentPositionMs,
-                                        durationMs = playbackState.durationMs,
+                                        progressStateFlow = viewModel.playbackProgressState,
                                         prefs = settings.audioModePrefs,
                                         ambientConfig = cappedAmbient,
                                         ambientEngine = viewModel.ambientEngine,
@@ -446,6 +462,11 @@ fun LuminaRootApp(
                         viewModel.playback.exitVideoPlayer()
                         requestedSettingsDest = SettingsDestination.ACTION_BAR
                         viewModel.selectTab(LuminaTab.SETTINGS)
+                    },
+                    onOpenCustomizePlayer = {
+                        viewModel.playback.exitVideoPlayer()
+                        requestedSettingsDest = SettingsDestination.VIDEO_PLAYER_CONTROLS
+                        viewModel.selectTab(LuminaTab.SETTINGS)
                     }
                 )
             }
@@ -460,6 +481,13 @@ fun LuminaRootApp(
                 AudioModeScreen(
                     viewModel = viewModel,
                     onOpenQueue = { showQueueSheet = true }
+                )
+            }
+
+            if (showColdStartupOverlay) {
+                DiabloStartupOverlay(
+                    config = settings.startupAnimation,
+                    onFinished = { showColdStartupOverlay = false }
                 )
             }
 
@@ -544,4 +572,41 @@ fun LuminaRootApp(
             )
         }
     }
+}
+
+@Composable
+private fun AudioMiniPlayerDock(
+    item: MediaItemModel,
+    isPlaying: Boolean,
+    progressStateFlow: StateFlow<PlaybackProgressState>,
+    prefs: AudioModePreferences,
+    ambientConfig: AmbientLightingConfig,
+    ambientEngine: AmbientColorEngine,
+    gesturesConfig: GesturePreferencesConfig,
+    onExpand: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    onClose: () -> Unit,
+    onSeekByMs: (Long) -> Unit,
+    onOpenQuickSettings: () -> Unit
+) {
+    val progress by progressStateFlow.collectAsStateWithLifecycle()
+    AudioMiniPlayer(
+        item = item,
+        isPlaying = isPlaying,
+        positionMs = progress.currentPositionMs,
+        durationMs = progress.durationMs,
+        prefs = prefs,
+        ambientConfig = ambientConfig,
+        ambientEngine = ambientEngine,
+        gesturesConfig = gesturesConfig,
+        onExpand = onExpand,
+        onTogglePlayPause = onTogglePlayPause,
+        onPrevious = onPrevious,
+        onNext = onNext,
+        onClose = onClose,
+        onSeekByMs = onSeekByMs,
+        onOpenQuickSettings = onOpenQuickSettings
+    )
 }

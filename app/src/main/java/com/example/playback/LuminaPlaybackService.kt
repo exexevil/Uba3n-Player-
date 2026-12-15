@@ -14,6 +14,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
@@ -24,35 +25,56 @@ import androidx.media3.session.MediaSessionService
 import com.example.LuminaApplication
 import com.example.MainActivity
 import com.example.R
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 @OptIn(UnstableApi::class)
 class LuminaPlaybackService : MediaSessionService() {
 
     private var mediaSession: MediaSession? = null
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var effectsController: AudioEffectsController? = null
 
     private val crossfadeRunnable = object : Runnable {
         override fun run() {
-            val player = mediaSession?.player
+            val player = mediaSession?.player ?: return
             val cfg = effectsController?.config?.value
-            if (player != null && cfg != null && cfg.crossfadeEnabled && player.isPlaying) {
-                val dur = player.duration
-                val pos = player.currentPosition
-                val remaining = if (dur > 0L) dur - pos else Long.MAX_VALUE
-                val fadeWindow = cfg.crossfadeMs.toLong().coerceIn(400L, 6000L)
-                val targetVol = when {
-                    remaining in 0L..fadeWindow -> (remaining.toFloat() / fadeWindow.toFloat()).coerceIn(0.15f, 1f)
-                    pos in 0L..(fadeWindow / 2L) -> (pos.toFloat() / (fadeWindow / 2f).coerceAtLeast(1f)).coerceIn(0.35f, 1f)
-                    else -> 1f
+            if (cfg == null || !cfg.crossfadeEnabled || !player.isPlaying) {
+                if (player.volume < 0.99f) {
+                    player.volume = 1f
                 }
-                if (kotlin.math.abs(player.volume - targetVol) > 0.02f) {
-                    player.volume = targetVol
-                }
-            } else if (player != null && player.volume < 0.99f) {
-                player.volume = 1f
+                return
             }
-            mainHandler.postDelayed(this, 120L)
+            val dur = player.duration
+            val pos = player.currentPosition
+            val remaining = if (dur > 0L) dur - pos else Long.MAX_VALUE
+            val fadeWindow = cfg.crossfadeMs.toLong().coerceIn(400L, 6000L)
+            val targetVol = when {
+                remaining in 0L..fadeWindow -> (remaining.toFloat() / fadeWindow.toFloat()).coerceIn(0.15f, 1f)
+                pos in 0L..(fadeWindow / 2L) -> (pos.toFloat() / (fadeWindow / 2f).coerceAtLeast(1f)).coerceIn(0.35f, 1f)
+                else -> 1f
+            }
+            if (kotlin.math.abs(player.volume - targetVol) > 0.02f) {
+                player.volume = targetVol
+            }
+            mainHandler.postDelayed(this, 140L)
+        }
+    }
+
+    private fun refreshCrossfadeLoop() {
+        mainHandler.removeCallbacks(crossfadeRunnable)
+        val player = mediaSession?.player ?: return
+        val cfg = effectsController?.config?.value
+        if (cfg != null && cfg.crossfadeEnabled && player.isPlaying) {
+            mainHandler.post(crossfadeRunnable)
+        } else if (player.volume < 0.99f) {
+            player.volume = 1f
         }
     }
 
@@ -82,9 +104,22 @@ class LuminaPlaybackService : MediaSessionService() {
                     .setAudioProcessors(processors)
                     .build()
             }
+        }.apply {
+            setEnableDecoderFallback(true)
         }
 
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                /* minBufferMs = */ 4_000,
+                /* maxBufferMs = */ 15_000,
+                /* bufferForPlaybackMs = */ 250,
+                /* bufferForPlaybackAfterRebufferMs = */ 500
+            )
+            .setPrioritizeTimeOverSizeThresholds(true)
+            .build()
+
         val player = ExoPlayer.Builder(this, renderersFactory)
+            .setLoadControl(loadControl)
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_LOCAL)
@@ -102,6 +137,10 @@ class LuminaPlaybackService : MediaSessionService() {
                 fx?.attachToSession(audioSessionId)
             }
 
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                refreshCrossfadeLoop()
+            }
+
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && fx?.consumeStopAfterCurrentTrack() == true) {
                     player.pause()
@@ -112,16 +151,25 @@ class LuminaPlaybackService : MediaSessionService() {
                 } else {
                     player.volume = 1f
                 }
+                refreshCrossfadeLoop()
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_ENDED && fx?.consumeStopAfterCurrentTrack() == true) {
                     player.pause()
                 }
+                refreshCrossfadeLoop()
             }
         })
 
-        mainHandler.post(crossfadeRunnable)
+        fx?.config?.let { cfgFlow ->
+            serviceScope.launch {
+                cfgFlow
+                    .map { it.crossfadeEnabled }
+                    .distinctUntilChanged()
+                    .collect { refreshCrossfadeLoop() }
+            }
+        }
 
         val launchIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -158,6 +206,7 @@ class LuminaPlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         mainHandler.removeCallbacks(crossfadeRunnable)
+        serviceScope.cancel()
         effectsController?.setSleepPauseHandler(null)
         effectsController?.detachSession()
         mediaSession?.run {
